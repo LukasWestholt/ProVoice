@@ -1,5 +1,10 @@
 # proactivity / Pro Voice
 
+## first-working-title(Julian)
+
+Explainable Proactivity in In-Vehicle Assistants: Effects of Justifications on 
+Trust, Transparency, and Workload
+
 ## abstract(Julian)
 
 Proroactive in-vehicle assistants take system-initiated actions on behalf of drivers, such as
@@ -15,7 +20,7 @@ workload, and acceptance. We expect that explanations will increase trust and tr
 compared to no explanation, while highly detailed explanations may introduce additional
 cognitive load. Our findings will inform designers and automotive stakeholders about how to
 communicate proactive actions in a way that supports appropriate trust and safety without
-overloading drivers.^
+overloading drivers.
 
 ## abstract(Jiaxuan Li)
 
