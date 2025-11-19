@@ -1,0 +1,401 @@
+from __future__ import annotations
+
+import base64
+import datetime
+import os
+import random
+import threading
+import time
+from typing import Any, Dict, Optional, Tuple
+
+import cv2  
+import numpy as np  
+import mediapipe as mp 
+mp_face_mesh = mp.solutions.face_mesh if mp else None
+
+
+try:
+    _extra_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'model', 'driverDistractedDetection'))
+    if _extra_path not in os.sys.path:
+        os.sys.path.insert(0, _extra_path)
+except Exception:
+    pass
+
+from rPPG.rppg_infer_simple import OnlineRPPG  
+
+
+from driverDistractedDetection import myframe  # type: ignore
+
+try:
+    from keras.models import load_model  # type: ignore
+    HAS_KERAS = True
+except Exception:
+    load_model = None  # type: ignore
+    HAS_KERAS = False
+
+_emotion_model = None
+_face_detector = None
+_emotion_input_size: Optional[Tuple[int, int]] = None
+
+
+def _load_emotion_model(path: str) -> None:
+    global _emotion_model, _face_detector, _emotion_input_size
+    if not (HAS_KERAS and HAS_CV2):
+        return
+    if _emotion_model is not None:
+        return
+    if not os.path.exists(path):
+        return
+    try:
+        _emotion_model = load_model(path, compile=False)  # type: ignore
+        _face_detector = cv2.CascadeClassifier(  # type: ignore
+            os.path.join(cv2.data.haarcascades, 'haarcascade_frontalface_default.xml')
+        )
+        _emotion_input_size = _emotion_model.input_shape[1:3]
+    except Exception:
+        _emotion_model = None
+        _face_detector = None
+        _emotion_input_size = None
+
+
+class DataCollector:
+    def __init__(
+        self,
+        visual: bool = True,
+        physiological: bool = True,
+        context: bool = True,
+        sample_rate: float = 20.0,
+        logger: Optional[Any] = None,
+        decision_engine: Optional[Any] = None,
+        actuator: Optional[Any] = None,
+        function_name: str = "fatigue_alert",
+        fer_model_path: str = './ProVoice/trained_models/fer2013_mini_XCEPTION.102-0.66.hdf5',
+        cam_index: int = 0,
+        static_context: Optional[Dict[str, Any]] = None,  
+    ) -> None:
+        self.visual_enabled = bool(visual and HAS_CV2)
+        self.phys_enabled = bool(physiological)
+        self.context_enabled = bool(context)
+        self.sampling_interval = max(0.02, 1.0 / float(sample_rate))
+
+        self.logger = logger
+        self.decision_engine = decision_engine
+        self.actuator = actuator
+
+        self.functionname = function_name or "fatigue_alert"
+
+        self.cam_index = cam_index
+        self.static_context: Dict[str, Any] = dict(static_context or {})
+
+        self.cap = None
+        self.face_mesh = None
+        if self.visual_enabled:
+            try:
+                self.cap = cv2.VideoCapture(self.cam_index)  # type: ignore
+            except Exception:
+                self.cap = None
+                self.visual_enabled = False
+            if HAS_MP:
+                try:
+                    self.face_mesh = mp_face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True)  # type: ignore
+                except Exception:
+                    self.face_mesh = None
+
+        if HAS_RPPG and OnlineRPPG is not None:
+            try:
+                self.rppg_estimator = OnlineRPPG(frame_rate=20, window_size=80, batch_size=30, crop_size=256)  # type: ignore
+            except Exception:
+                self.rppg_estimator = None
+        else:
+            self.rppg_estimator = None
+
+        if HAS_KERAS and HAS_CV2:
+            _load_emotion_model(fer_model_path)
+
+        self.latest_frame = None  # BGR
+        self.latest_data: Dict[str, Any] = {}
+        self.bpm_history: list = []
+        self.blink_count = 0
+        self.yawn_count = 0
+        self.perclos = 0.0
+        self.drowsiness_alert = False
+        self.Roll = 0
+        self.Rolleye = 0
+        self.Rollmouth = 0
+        self.COUNTER = 0
+        self.mCOUNTER = 0
+
+
+        self._lock = threading.Lock()
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+
+    def detect_emotion(self, frame) -> Optional[Dict[str, Any]]:
+
+        if _emotion_model is None or _face_detector is None or _emotion_input_size is None:
+            return None
+        try:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)  # type: ignore
+            faces = _face_detector.detectMultiScale(gray, 1.3, 5)  # type: ignore
+            if len(faces) == 0:
+                return None
+            x, y, w, h = faces[0]
+            face = gray[y:y + h, x:x + w]
+            face_em = cv2.resize(face, _emotion_input_size)  # type: ignore
+            face_em = face_em.astype('float32') / 255.0
+            face_em = face_em[None, ..., None]  # (1,H,W,1)
+            preds = _emotion_model.predict(face_em, verbose=0)[0]  # type: ignore
+            arg = int(preds.argmax())
+            conf = float(preds[arg])
+            label = {0: 'angry', 1: 'disgust', 2: 'fear', 3: 'happy', 4: 'sad', 5: 'surprise', 6: 'neutral'}.get(arg, 'neutral')
+            return {'emotion': label, 'emotion_prob': round(conf, 3)}
+        except Exception:
+            return None
+
+    @staticmethod
+    def compute_gaze_score(landmarks, image_width: int, image_height: int) -> float:
+        if not HAS_NP:
+            return 0.0
+        try:
+            left_pts = [landmarks[i] for i in [468, 469, 470, 471]]
+            right_pts = [landmarks[i] for i in [473, 474, 475, 476]]
+
+            def avg_point(pts):
+                xs = [p.x for p in pts]
+                ys = [p.y for p in pts]
+                return np.array([np.mean(xs) * image_width, np.mean(ys) * image_height])
+
+            left_center = avg_point(left_pts)
+            right_center = avg_point(right_pts)
+            left_outer = landmarks[33]
+            left_inner = landmarks[133]
+            right_inner = landmarks[362]
+            right_outer = landmarks[263]
+            left_eye_center = avg_point([left_outer, left_inner])
+            right_eye_center = avg_point([right_outer, right_inner])
+            left_eye_width = np.linalg.norm(
+                (np.array([left_outer.x, left_outer.y]) - np.array([left_inner.x, left_inner.y])) * np.array([image_width, image_height])
+            )
+            right_eye_width = np.linalg.norm(
+                (np.array([right_outer.x, right_outer.y]) - np.array([right_inner.x, right_inner.y])) * np.array([image_width, image_height])
+            )
+            left_score = np.linalg.norm(left_center - left_eye_center) / max(left_eye_width, 1e-6)
+            right_score = np.linalg.norm(right_center - right_eye_center) / max(right_eye_width, 1e-6)
+            return float((left_score + right_score) / 2.0)
+        except Exception:
+            return 0.0
+
+    def get_gaze_score(self, frame) -> float:
+        if not self.face_mesh or not HAS_MP:
+            return 0.0
+        try:
+            img_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # type: ignore
+            results = self.face_mesh.process(img_rgb)
+            if not results.multi_face_landmarks:
+                return 0.0
+            lm = results.multi_face_landmarks[0].landmark
+            h, w, _ = frame.shape
+            return self.compute_gaze_score(lm, w, h)
+        except Exception:
+            return 0.0
+
+    def _visual_process(self, data: Dict[str, Any]) -> None:
+        if not self.visual_enabled or self.cap is None:
+            return
+        ok, frame = self.cap.read()
+        if not ok:
+            self.latest_frame = None
+            return
+
+        # Gaze
+        gaze_score = self.get_gaze_score(frame)
+        data['gaze_score'] = round(float(gaze_score), 3)
+        data['gaze_distracted'] = bool(gaze_score > 0.20)
+
+        # rPPG 
+        if self.rppg_estimator is not None:
+            try:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)  # type: ignore
+                faces = _face_detector.detectMultiScale(gray, 1.3, 5) if _face_detector is not None else []  # type: ignore
+                if len(faces) > 0:
+                    x, y, w, h = faces[0]
+                    face_roi = frame[y:y + h, x:x + w]
+                    face_roi = cv2.resize(face_roi, (256, 256))  # type: ignore
+                    bpm = self.rppg_estimator.add_frame(face_roi)
+                    if bpm is not None:
+                        data['bpm'] = round(float(bpm), 1)
+                        data['heart_rate'] = data['bpm']
+                        self.bpm_history.append(data['bpm'])
+                        if len(self.bpm_history) > 80:
+                            self.bpm_history.pop(0)
+            except Exception:
+                pass
+
+        emo = self.detect_emotion(frame)
+        if emo:
+            data.update(emo)  # emotion, emotion_prob
+
+        if HAS_MYFRAME and myframe is not None:
+            try:
+                ret, frame_annot = myframe.frametest(frame)  # type: ignore
+                lab, eye, mouth = ret
+            except Exception:
+                frame_annot = frame
+                lab, eye, mouth = ([], 0.3, 0.5)
+        else:
+            frame_annot = frame
+            lab, eye, mouth = ([], 0.3, 0.5)
+
+        EYE_AR_THRESH = 0.2
+        EYE_AR_CONSEC_FRAMES = 2
+        MAR_THRESH = 0.65
+        MOUTH_AR_CONSEC_FRAMES = 3
+
+        if eye < EYE_AR_THRESH:
+            self.COUNTER += 1
+            self.Rolleye += 1
+        else:
+            if self.COUNTER >= EYE_AR_CONSEC_FRAMES:
+                self.blink_count += 1
+            self.COUNTER = 0
+
+        if mouth > MAR_THRESH:
+            self.mCOUNTER += 1
+            self.Rollmouth += 1
+        else:
+            if self.mCOUNTER >= MOUTH_AR_CONSEC_FRAMES:
+                self.yawn_count += 1
+            self.mCOUNTER = 0
+
+        self.Roll += 1
+        if self.Roll >= 50:
+            self.perclos = (self.Rolleye / self.Roll) + (self.Rollmouth / self.Roll) * 0.2
+            self.drowsiness_alert = self.perclos > 0.38
+            self.Roll = 0
+            self.Rolleye = 0
+            self.Rollmouth = 0
+
+
+        self.latest_frame = frame_annot
+        data['blink_count'] = int(self.blink_count)
+        data['yawn_count'] = int(self.yawn_count)
+        data['perclos'] = round(float(self.perclos), 3)
+        data['drowsiness_alert'] = bool(self.drowsiness_alert)
+        data['eye_ar'] = float(eye)
+        data['mar'] = float(mouth)
+        data['lab'] = ", ".join(str(x) for x in (lab or []))
+
+    def collect_data(self) -> Dict[str, Any]:
+        data: Dict[str, Any] = {}
+
+        if self.visual_enabled:
+            self._visual_process(data)
+
+        if self.phys_enabled and 'heart_rate' not in data:
+            data['heart_rate'] = random.randint(60, 100)
+
+        if self.context_enabled:
+            data['speed'] = int(os.getenv('PV_SPEED', random.randint(0, 120)))
+
+
+        data['timestamp'] = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
+        ctx = dict(self.static_context)
+
+        ctx['functionname'] = ctx.get('functionname') or self.functionname
+        for k, v in ctx.items():
+            if v not in (None, ""):
+                data[k] = v
+
+        if 'emotion' not in data or not data['emotion']:
+            data['emotion'] = 'neutral'
+
+        with self._lock:
+            self.latest_data = dict(data)
+        return data
+
+
+    def _run_loop(self) -> None:
+        next_t = time.monotonic()
+        while self._running:
+            try:
+                data = self.collect_data()
+
+                action = None
+                if self.decision_engine:
+    
+                    data['functionname'] = data.get('functionname', self.functionname)
+                    action = self.decision_engine.decide(dict(data))
+                    if self.logger and isinstance(action, dict):
+                        self.logger.log_processed(action)
+                    data['last_action'] = action
+
+
+                if self.logger:
+                    raw_with_decision = dict(data)
+                    if isinstance(action, dict):
+                        raw_with_decision['LoA'] = action.get('LoA')
+                        fcd = action.get('fcd') or action.get('fcd_scores')
+                        if isinstance(fcd, dict):
+                            raw_with_decision['FCD'] = fcd
+                    self.logger.log_raw(raw_with_decision)
+
+
+                if self.actuator and action is not None:
+                    self.actuator.execute(action)
+
+            except Exception as e:
+                print('[DataCollector] loop error:', e)
+
+            next_t += self.sampling_interval
+            time.sleep(max(0.0, min(self.sampling_interval, next_t - time.monotonic())))
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._run_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+        self.release()
+
+    def release(self) -> None:
+        try:
+            if self.cap is not None:
+                self.cap.release()
+        except Exception:
+            pass
+        self.cap = None
+
+    def get_latest_data(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self.latest_data)
+
+    def get_latest_frame(self) -> Optional[str]:
+        frame = None
+        with self._lock:
+            frame = self.latest_frame
+        if frame is None or not HAS_CV2:
+            return None
+        try:
+            _, buffer = cv2.imencode('.jpg', frame)  # type: ignore
+            return base64.b64encode(buffer).decode('utf-8')
+        except Exception:
+            return None
+
+    def get_latest(self) -> Dict[str, Any]:
+        with self._lock:
+            data = dict(self.latest_data)
+            frame = self.latest_frame
+        img_b64 = None
+        if frame is not None and HAS_CV2:
+            try:
+                _, buffer = cv2.imencode('.jpg', frame)  # type: ignore
+                img_b64 = base64.b64encode(buffer).decode('utf-8')
+            except Exception:
+                img_b64 = None
+        return {"data": data, "frame_b64": img_b64}
