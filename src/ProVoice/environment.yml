@@ -256,4 +256,3 @@ dependencies:
       - git+https://github.com/nasir6/rPPG.git
       - git+https://github.com/serengil/deepface
       - git+https://github.com/7z1m15c3/Yolov5-deepsort-driverDistracted-driving-behavior-detection.git
-prefix: C:\Users\Rex\.conda\envs\ProVoice
