@@ -8,9 +8,9 @@ import threading
 import time
 from typing import Any, Dict, Optional, Tuple
 
-import cv2  
-import numpy as np  
-import mediapipe as mp 
+import cv2
+import numpy as np
+import mediapipe as mp
 mp_face_mesh = mp.solutions.face_mesh if mp else None
 
 
@@ -21,10 +21,24 @@ try:
 except Exception:
     pass
 
-from rPPG.rppg_infer_simple import OnlineRPPG  
+try:
+    _extra_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'driverDistractedDetection', "models"))
+    if _extra_path not in os.sys.path:
+        os.sys.path.insert(0, _extra_path)
+except Exception:
+    pass
 
+# from rPPG.rppg_infer_simple import OnlineRPPG
+OnlineRPPG = None
+myframe = None
+# from driverDistractedDetection import myframe  # type: ignore
 
-from driverDistractedDetection import myframe  # type: ignore
+HAS_CV2 = True
+HAS_MYFRAME = False
+HAS_RPPG = False
+HAS_NP = True
+HAS_MP = True
+
 
 try:
     from keras.models import load_model  # type: ignore
