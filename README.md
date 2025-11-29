@@ -1,5 +1,39 @@
 # proactivity / Pro Voice
 
+## Howto start
+
+Dependency: [uv package manager](https://docs.astral.sh/uv/getting-started/installation/) and [carla](https://carla.readthedocs.io/en/latest/start_quickstart/)
+
+```
+# With running CarlaUE4.exe, execute following in project root directory
+uv sync
+uv run python src/ProVoice/drive.py
+# in another terminal tab
+uv run python src/ProVoice/main.py participantid=001 environment=city secondary_task=none functionname="Adjust seat positioning" modeltype=combined state_model=xlstm w_fcd=0.7 
+```
+
+This way it is using my GPU, but its just optional.
+
+## Or you use the Dockerfile
+
+```
+# With running CarlaUE4.exe, execute following in project root directory
+uv sync
+uv run python src/ProVoice/drive.py # is still needed because it relies on Windows API
+docker compose up 
+```
+
+
+### For linux
+
+On linux you can start Carla by using the docker image. But it is not working well with wayland.
+
+`src/ProVoice/drive.py` exits with:
+
+`[ERROR] Windows only.`
+
+Only `src/ProVoice/main.py` works out of the box on linux with this setup right now. 
+
 ## first-working-title(Julian)
 
 Explainable Proactivity in In-Vehicle Assistants: Effects of Justifications on 

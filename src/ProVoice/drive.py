@@ -12,7 +12,7 @@ Controls (hold keys):
 
 Notes:
 - Uses CARLA simulator window only. Single controller, no HUD.
-- Fixed vehicle: 'vehicle.dodge.charger'. Map: "default" or "Mine_01".
+- Fixed vehicle: 'vehicle.dodge.charger_2020'. Map: "default" or "Mine_01".
 - Driver-seat view. To reduce view "shaking" when starting to move, this script:
   (1) enables synchronous mode, and (2) smooths the spectator camera slightly.
 """
@@ -94,16 +94,16 @@ def get_spawn_points(world):
 
 def spawn_vehicle(world, spawn_points):
     bp_lib = world.get_blueprint_library()
-    bp = bp_lib.find("vehicle.dodge.charger")
+    bp = bp_lib.find("vehicle.dodge.charger_2020")
     if bp is None:
-        raise RuntimeError("Blueprint 'vehicle.dodge.charger' not found")
+        raise RuntimeError("Blueprint 'vehicle.dodge.charger_2020' not found")
     if bp.has_attribute("color"):
         bp.set_attribute("color", bp.get_attribute("color").recommended_values[0])
     if not spawn_points:
         raise RuntimeError("No spawn points available")
     vehicle = world.spawn_actor(bp, spawn_points[0])
     vehicle.set_autopilot(False)
-    print("[INFO] Spawned 'vehicle.dodge.charger'")
+    print("[INFO] Spawned 'vehicle.dodge.charger_2020'")
     return vehicle
 
 
