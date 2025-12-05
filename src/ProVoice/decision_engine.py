@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Dict, Any, Optional, Tuple, List
 import math, os
 import numpy as np
-from fcd_config import FCD_NAMES, get_fcd_for_function, resolve_function_key, adjust_fcd_by_state
+from ProVoice.fcd_config import FCD_NAMES, get_fcd_for_function, resolve_function_key, adjust_fcd_by_state
 
 def _policy_from_loa(loa: int, conservative: bool = True) -> Tuple[str, str]:
     loa = max(0, min(int(loa), 4))

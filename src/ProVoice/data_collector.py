@@ -13,28 +13,12 @@ import numpy as np
 import mediapipe as mp
 mp_face_mesh = mp.solutions.face_mesh if mp else None
 
-
-try:
-    _extra_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'model', 'driverDistractedDetection'))
-    if _extra_path not in os.sys.path:
-        os.sys.path.insert(0, _extra_path)
-except Exception:
-    pass
-
-try:
-    _extra_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'driverDistractedDetection', "models"))
-    if _extra_path not in os.sys.path:
-        os.sys.path.insert(0, _extra_path)
-except Exception:
-    pass
-
 # from rPPG.rppg_infer_simple import OnlineRPPG
 OnlineRPPG = None
-myframe = None
-# from driverDistractedDetection import myframe  # type: ignore
+from yolov5_deepsort_driverdistracted_driving_behavior_detection import myframe  # type: ignore
 
 HAS_CV2 = True
-HAS_MYFRAME = False
+HAS_MYFRAME = True
 HAS_RPPG = False
 HAS_NP = True
 HAS_MP = True
