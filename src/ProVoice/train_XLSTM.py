@@ -195,7 +195,7 @@ def micro_f1(y_true: np.ndarray, y_prob: np.ndarray, thr: float = 0.5) -> float:
 def main():
     ap = argparse.ArgumentParser(description="Train xLSTM (strict Level_* labels).")
     ap.add_argument("--in",        dest="in_jsonl", required=True)
-    ap.add_argument("--out",       dest="out_pt",   default="ProVoice/trained_models/state_xlstm.pt")
+    ap.add_argument("--out",       dest="out_pt",   default="trained_models/state_xlstm.pt")
     ap.add_argument("--label-map", dest="label_map", default=None, help="CSV with columns: segment_id, Level_1..Level_5")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch",  type=int, default=16)
