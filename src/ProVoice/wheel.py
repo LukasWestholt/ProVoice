@@ -1,53 +1,214 @@
-import carla
-import pygame
+"""
+Windows console wheel+pedal controller for CARLA (with random interruptions).
+
+Controls:
+  Wheel        : steer
+  Throttle     : accelerate
+  Brake pedal  : brake
+  Button 0     : acknowledge random interruption and continue
+  R (keyboard) : reset to nearest spawn point
+  Q or ESC     : quit
+
+Notes:
+- Uses CARLA simulator window only. Single controller, no HUD.
+- Fixed vehicle: 'vehicle.dodge.charger_2020'. Map: "default" or "Mine_01".
+- Driver-seat view with camera smoothing.
+- Uses synchronous mode to reduce jitter between physics and camera.
+"""
+
+import os
 import sys
 import time
+import math
+import ctypes
 import random
 
-# === CONFIG ===
-HOST = "127.0.0.1"
-PORT = 2000
+import pygame  # NEW: for wheel + pedals
+
+try:
+    import carla
+except ImportError:
+    print("[ERROR] Cannot import CARLA. Put the PythonAPI egg in PYTHONPATH.")
+    sys.exit(1)
+
+# --------------
+# Configuration
+# --------------
+MAP_SELECTION = "default"  # "default" or "Mine_01"
+TARGET_FPS = 30  # control loop pacing
+
+# Camera: driver seat offset (vehicle local: x fwd, y right, z up)
+DRIVER_OFFSET_X = 0.25
+DRIVER_OFFSET_Y = -0.33
+DRIVER_OFFSET_Z = 1.21
+CAMERA_PITCH = -2.0
+
+# Camera smoothing (0 = off, 1 = very slow). Keep small for responsiveness.
+CAMERA_SMOOTH_POS = 0.55
+CAMERA_SMOOTH_YAW = 0.85
+
+# Use synchronous mode to avoid jitter between physics and camera updates.
+ENABLE_SYNC_MODE = True
+
+# VK codes for GetAsyncKeyState (keyboard utility controls)
+VK_ESCAPE = 0x1B
+
+# ---------- WHEEL CONFIG (Logitech G29/G920 style) ----------
 WHEEL_DEADZONE = 0.05
 PEDAL_DEADZONE = 0.02
-SAFE_MAP = "Town03"  # low VRAM safe map for 6GB GPU
 
-# === WHEEL CONFIG (Logitech G29/G920) ===
-# Axis mapping may vary depending on driver
 AXIS_STEER = 0  # Wheel (Left/Right)
-AXIS_THROTTLE = 2  # Accelerator Pedal
-AXIS_BRAKE = 3  # Brake Pedal
+AXIS_THROTTLE = 2  # Accelerator Pedal (1.0 = no press, -1.0 = full)
+AXIS_BRAKE = 3  # Brake Pedal      (1.0 = no press, -1.0 = full)
 
-# === INTERRUPTION CONFIG ===
+BUTTON_CONTINUE = 0  # Wheel button index to acknowledge interruption
+
+# --- INTERRUPTION CONFIG ---
 INTERRUPT_MIN_DELAY = 10.0  # seconds
 INTERRUPT_MAX_DELAY = 25.0  # seconds
-BUTTON_CONTINUE = 0  # <<< CHANGE to the wheel button index you want to use
 
 
-def clamp(value, min_value, max_value):
-    return max(min_value, min(value, max_value))
+# -----------
+# Utilities
+# -----------
 
 
-def init_pygame():
+def is_windows():
+    return os.name == "nt"
+
+
+def key_down(vk):
+    """Check a Windows virtual key state (for ESC/Q/R only)."""
+    return (ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000) != 0
+
+
+def clamp(v, lo, hi):
+    if v < lo:
+        return lo
+    if v > hi:
+        return hi
+    return v
+
+
+def load_world(client, selection):
+    s = (selection or "").strip().lower()
+    if s == "mine_01":
+        print("[INFO] Loading map: Mine_01 ...")
+        return client.load_world("Mine_01")
+    else:
+        world = client.get_world()
+        print("[INFO] Using current map: " + world.get_map().name)
+        return world
+
+
+def get_spawn_points(world):
+    return world.get_map().get_spawn_points()
+
+
+def spawn_vehicle(world, spawn_points):
+    bp_lib = world.get_blueprint_library()
+    bp = bp_lib.find("vehicle.dodge.charger_2020")
+    if bp is None:
+        raise RuntimeError("Blueprint 'vehicle.dodge.charger_2020' not found")
+    if bp.has_attribute("color"):
+        bp.set_attribute("color", bp.get_attribute("color").recommended_values[0])
+    if not spawn_points:
+        raise RuntimeError("No spawn points available")
+    vehicle = world.spawn_actor(bp, spawn_points[0])
+    vehicle.set_autopilot(False)
+    print("[INFO] Spawned 'vehicle.dodge.charger_2020'")
+    return vehicle
+
+
+def nearest_spawn_index(vehicle, spawn_points):
+    vloc = vehicle.get_location()
+    best_i = 0
+    best_d2 = 1e30
+    for i in range(len(spawn_points)):
+        t = spawn_points[i]
+        dx = t.location.x - vloc.x
+        dy = t.location.y - vloc.y
+        dz = t.location.z - vloc.z
+        d2 = dx * dx + dy * dy + dz * dz
+        if d2 < best_d2:
+            best_d2 = d2
+            best_i = i
+    return best_i
+
+
+def reset_to_nearest_spawn(vehicle, spawn_points):
+    try:
+        i = nearest_spawn_index(vehicle, spawn_points)
+        target = spawn_points[i]
+        vehicle.set_transform(target)
+        # stop drift after teleport
+        try:
+            vehicle.set_target_velocity(carla.Vector3D(0.0, 0.0, 0.0))
+            vehicle.set_target_angular_velocity(carla.Vector3D(0.0, 0.0, 0.0))
+        except Exception:
+            pass
+        vehicle.apply_control(
+            carla.VehicleControl(throttle=0.0, brake=1.0, steer=0.0, reverse=False)
+        )
+        print("[INFO] Reset to nearest spawn (#" + str(i) + ")")
+    except Exception as e:
+        print("[WARN] Reset failed: " + str(e))
+
+
+# Camera smoothing state
+CAM_SMX = None
+CAM_SMY = None
+CAM_SMZ = None
+CAM_SMYAW = None
+
+
+def update_spectator(world, vehicle):
+    global CAM_SMX, CAM_SMY, CAM_SMZ, CAM_SMYAW
+
+    sp = world.get_spectator()
+    tf = vehicle.get_transform()
+    loc = tf.location
+    rot = tf.rotation
+    yaw = rot.yaw * math.pi / 180.0
+    cos_y = math.cos(yaw)
+    sin_y = math.sin(yaw)
+
+    tx = loc.x + DRIVER_OFFSET_X * cos_y - DRIVER_OFFSET_Y * sin_y
+    ty = loc.y + DRIVER_OFFSET_X * sin_y + DRIVER_OFFSET_Y * cos_y
+    tz = loc.z + DRIVER_OFFSET_Z
+    tyaw = rot.yaw
+
+    if CAM_SMX is None:
+        CAM_SMX = tx
+        CAM_SMY = ty
+        CAM_SMZ = tz
+        CAM_SMYAW = tyaw
+    else:
+        # small low-pass to reduce perceived head bob
+        CAM_SMX = CAM_SMX + CAMERA_SMOOTH_POS * (tx - CAM_SMX)
+        CAM_SMY = CAM_SMY + CAMERA_SMOOTH_POS * (ty - CAM_SMY)
+        CAM_SMZ = CAM_SMZ + CAMERA_SMOOTH_POS * (tz - CAM_SMZ)
+        dyaw = tyaw - CAM_SMYAW
+        CAM_SMYAW = CAM_SMYAW + CAMERA_SMOOTH_YAW * dyaw
+
+    cam_loc = carla.Location(x=CAM_SMX, y=CAM_SMY, z=CAM_SMZ)
+    cam_rot = carla.Rotation(pitch=CAMERA_PITCH, yaw=CAM_SMYAW, roll=0.0)
+    sp.set_transform(carla.Transform(cam_loc, cam_rot))
+
+
+# --- Wheel init & interruption helpers ---
+
+
+def init_wheel():
     pygame.init()
     pygame.joystick.init()
     if pygame.joystick.get_count() == 0:
-        print("No wheel detected. Make sure the wheel is connected.")
+        print("[ERROR] No wheel detected. Plug in the wheel and try again.")
         sys.exit(1)
     js = pygame.joystick.Joystick(0)
     js.init()
-    print(f"Detected wheel: {js.get_name()}")
+    print(f"[INFO] Detected wheel: {js.get_name()}")
     return js
-
-
-# === CARLA CONNECT ===
-def spawn_vehicle(world):
-    blueprint_library = world.get_blueprint_library()
-    vehicle_bp = blueprint_library.filter("model3")[0]  # Tesla Model 3
-    spawn_points = world.get_map().get_spawn_points()
-    vehicle = world.try_spawn_actor(vehicle_bp, spawn_points[0])
-    if vehicle is None:
-        raise RuntimeError("Failed to spawn vehicle")
-    return vehicle
 
 
 def next_interrupt_time(now: float) -> float:
@@ -56,104 +217,173 @@ def next_interrupt_time(now: float) -> float:
     return now + delay
 
 
-# === MAIN CONTROL LOOP ===
+# -----------
+# Main
+# -----------
+
+
 def main():
-    # Pygame (wheel)
-    wheel = init_pygame()
+    if not is_windows():
+        print("[ERROR] Windows only. This script uses GetAsyncKeyState.")
+        return
 
-    # Connect CARLA
-    client = carla.Client(HOST, PORT)
-    client.set_timeout(60.0)
+    print("\n=== CARLA Wheel+Pedal Console Controller (with interruptions) ===")
+    print("Wheel / pedals control driving.")
+    print("Button", BUTTON_CONTINUE, ": acknowledge random interruption and continue.")
+    print("Keyboard:")
+    print("  R         : reset to nearest spawn")
+    print("  Q or ESC  : quit")
+    print(
+        "Notes: Synchronous mode and camera smoothing are enabled to reduce view shake."
+    )
+    print("Map selection: " + MAP_SELECTION)
 
-    # Load a safe map to ensure window opens
-    world = client.load_world(SAFE_MAP)
-    settings = world.get_settings()
-    settings.no_rendering_mode = False  # ensure window is visible
-    world.apply_settings(settings)
+    # Init wheel
+    wheel = init_wheel()
 
-    vehicle = spawn_vehicle(world)
-    print("Vehicle spawned. Starting control...")
+    client = carla.Client("127.0.0.1", 2000)
+    client.set_timeout(5.0)
 
-    control = carla.VehicleControl()
+    world = load_world(client, MAP_SELECTION)
+    original_settings = world.get_settings()
 
-    # --- INTERRUPTION STATE ---
+    if ENABLE_SYNC_MODE:
+        settings = world.get_settings()
+        settings.synchronous_mode = True
+        settings.fixed_delta_seconds = 1.0 / float(TARGET_FPS)
+        world.apply_settings(settings)
+
+    spawn_points = get_spawn_points(world)
+    vehicle = None
+
+    # Interruption state
     interrupted = False
     now = time.time()
-    next_interrupt_at = next_interrupt_time(now)
+    next_int_at = next_interrupt_time(now)
 
     try:
-        while True:
-            # Get events (this also pumps the event queue)
-            events = pygame.event.get()
+        vehicle = spawn_vehicle(world, spawn_points)
 
-            # Optional: handle window close
+        # init camera smoothing state at first pose
+        update_spectator(world, vehicle)
+
+        r_prev = False
+
+        while True:
+            # Pump pygame events (required for joystick updates)
+            events = pygame.event.get()
             for event in events:
                 if event.type == pygame.QUIT:
                     raise KeyboardInterrupt
 
+            # Keyboard utility (quit/reset)
+            if key_down(VK_ESCAPE) or key_down(ord("Q")):
+                break
+
             now = time.time()
 
-            # Trigger an interruption when time is up
-            if not interrupted and now >= next_interrupt_at:
+            # Trigger interruption when time is up
+            if (not interrupted) and (now >= next_int_at):
                 interrupted = True
-                print("=== INTERRUPTION! Press the continue button on the wheel. ===")
+                print(
+                    "=== INTERRUPTION! Press wheel button",
+                    BUTTON_CONTINUE,
+                    "to continue driving. ===",
+                )
 
+            # While interrupted: full brake, ignore wheel axes
             if interrupted:
-                # Check if the player pressed the "continue" button
+                # Check continue button on wheel
                 for event in events:
                     if (
                         event.type == pygame.JOYBUTTONDOWN
                         and event.button == BUTTON_CONTINUE
                     ):
                         interrupted = False
-                        next_interrupt_at = next_interrupt_time(now)
+                        next_int_at = next_interrupt_time(now)
                         print("Continuing simulation...")
                         break
 
-                # While interrupted: override controls (full brake, ignore inputs)
-                control.throttle = 0.0
-                control.brake = 1.0
-                control.steer = 0.0
-                control.hand_brake = False
-                vehicle.apply_control(control)
+                ctrl = carla.VehicleControl()
+                ctrl.throttle = 0.0
+                ctrl.brake = 1.0
+                ctrl.steer = 0.0
+                ctrl.reverse = False
+                vehicle.apply_control(ctrl)
 
-                time.sleep(0.01)
-                continue  # Skip reading wheel axes this loop
+                update_spectator(world, vehicle)
 
-            # === NORMAL DRIVING (no interruption) ===
+                if ENABLE_SYNC_MODE:
+                    world.tick()
+                else:
+                    world.wait_for_tick()
+                    time.sleep(1.0 / float(TARGET_FPS))
+                continue  # skip normal wheel control this frame
 
-            # Steering
+            # --- NORMAL WHEEL/ PEDAL DRIVING ---
+
+            # Reset to nearest spawn with 'R' (keyboard)
+            r_now = key_down(ord("R"))
+            if r_now and not r_prev:
+                reset_to_nearest_spawn(vehicle, spawn_points)
+            r_prev = r_now
+
+            # Steering from wheel axis
             steer = wheel.get_axis(AXIS_STEER)
             if abs(steer) < WHEEL_DEADZONE:
                 steer = 0.0
-            control.steer = clamp(steer, -1.0, 1.0)
+            steer = clamp(steer, -1.0, 1.0)
 
-            # Throttle (Logitech: 1.0 = no press, -1.0 = fully pressed)
+            # Throttle: Logitech style 1.0 (not pressed) to -1.0 (fully pressed)
             raw_throttle = wheel.get_axis(AXIS_THROTTLE)
-            throttle = 1.0 - (raw_throttle + 1) / 2
+            throttle = 1.0 - (raw_throttle + 1.0) / 2.0  # map to 0..1
             if throttle < PEDAL_DEADZONE:
                 throttle = 0.0
-            control.throttle = clamp(throttle, 0.0, 1.0)
+            throttle = clamp(throttle, 0.0, 1.0)
 
-            # Brake
+            # Brake pedal
             raw_brake = wheel.get_axis(AXIS_BRAKE)
-            brake = 1.0 - (raw_brake + 1) / 2
+            brake = 1.0 - (raw_brake + 1.0) / 2.0  # map to 0..1
             if brake < PEDAL_DEADZONE:
                 brake = 0.0
-            control.brake = clamp(brake, 0.0, 1.0)
+            brake = clamp(brake, 0.0, 1.0)
 
-            # Apply control
-            vehicle.apply_control(control)
+            ctrl = carla.VehicleControl()
+            ctrl.steer = steer
+            ctrl.throttle = throttle
+            ctrl.brake = brake
+            ctrl.reverse = False  # no reverse in this simple mapping
 
-            time.sleep(0.01)
+            vehicle.apply_control(ctrl)
+
+            update_spectator(world, vehicle)
+
+            if ENABLE_SYNC_MODE:
+                world.tick()
+            else:
+                world.wait_for_tick()
+                time.sleep(1.0 / float(TARGET_FPS))
 
     except KeyboardInterrupt:
-        print("Exiting...")
-
+        print("[INFO] Interrupted by user.")
     finally:
-        vehicle.apply_control(carla.VehicleControl(throttle=0, brake=1))
-        vehicle.destroy()
+        if ENABLE_SYNC_MODE:
+            try:
+                world.apply_settings(original_settings)
+            except Exception:
+                pass
+        if vehicle is not None:
+            try:
+                vehicle.set_autopilot(False)
+            except Exception:
+                pass
+            try:
+                vehicle.destroy()
+                print("[INFO] Vehicle destroyed.")
+            except Exception as e:
+                print("[WARN] Could not destroy vehicle: " + str(e))
         pygame.quit()
+        print("[INFO] Done.")
 
 
 if __name__ == "__main__":
