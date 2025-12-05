@@ -58,8 +58,8 @@ WHEEL_DEADZONE = 0.05
 PEDAL_DEADZONE = 0.02
 
 AXIS_STEER = 0  # Wheel (Left/Right)
-AXIS_THROTTLE = 2  # Accelerator Pedal (1.0 = no press, -1.0 = full)
-AXIS_BRAKE = 3  # Brake Pedal      (1.0 = no press, -1.0 = full)
+AXIS_THROTTLE = 1  # Accelerator Pedal (1.0 = no press, -1.0 = full)
+AXIS_BRAKE = 2  # Brake Pedal      (1.0 = no press, -1.0 = full)
 
 BUTTON_CONTINUE = 0  # Wheel button index to acknowledge interruption
 
