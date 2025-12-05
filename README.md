@@ -5,7 +5,7 @@
 Dependency: [uv package manager](https://docs.astral.sh/uv/getting-started/installation/) and [carla](https://carla.readthedocs.io/en/latest/start_quickstart/)
 
 ```
-# With running CarlaUE4.exe, execute following in project root directory
+# With running `CarlaUE4.exe -quality-level=Low`, execute following in project root directory
 uv sync
 uv run python src/ProVoice/drive.py
 # in another terminal tab
