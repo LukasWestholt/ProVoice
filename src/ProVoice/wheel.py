@@ -1,0 +1,106 @@
+import carla
+import pygame
+import sys
+import time
+
+# === CONFIG ===
+HOST = "127.0.0.1"
+PORT = 2000
+WHEEL_DEADZONE = 0.05
+PEDAL_DEADZONE = 0.02
+SAFE_MAP = "Town03" # low VRAM safe map for 6GB GPU
+
+# === WHEEL CONFIG (Logitech G29/G920) ===
+# Axis mapping may vary depending on driver
+AXIS_STEER = 0        # Wheel (Left/Right)
+AXIS_THROTTLE = 2     # Accelerator Pedal
+AXIS_BRAKE = 3        # Brake Pedal
+
+# === FUNCTIONS ===
+def clamp(value, min_value, max_value):
+    return max(min_value, min(value, max_value))
+
+
+def init_pygame():
+    pygame.init()
+    pygame.joystick.init()
+    if pygame.joystick.get_count() == 0:
+        print("No wheel detected. Make sure the wheel is connected.")
+        sys.exit(1)
+    js = pygame.joystick.Joystick(0)
+    js.init()
+    print(f"Detected wheel: {js.get_name()}")
+    return js
+
+
+# === CARLA CONNECT ===
+def spawn_vehicle(world):
+    blueprint_library = world.get_blueprint_library()
+    vehicle_bp = blueprint_library.filter("model3")[0]  # Tesla Model 3
+    spawn_points = world.get_map().get_spawn_points()
+    vehicle = world.try_spawn_actor(vehicle_bp, spawn_points[0])
+    if vehicle is None:
+        raise RuntimeError("Failed to spawn vehicle")
+    return vehicle
+
+
+# === MAIN CONTROL LOOP ===
+def main():
+    # Pygame (wheel)
+    wheel = init_pygame()
+
+    # Connect CARLA
+    client = carla.Client(HOST, PORT)
+    client.set_timeout(60.0)
+    
+    # Load a safe map to ensure window opens
+    world = client.load_world(SAFE_MAP)
+    settings = world.get_settings()
+    settings.no_rendering_mode = False # ensure window is visible
+    world.apply_settings(settings)
+
+    vehicle = spawn_vehicle(world)
+    print("Vehicle spawned. Starting control...")
+
+    control = carla.VehicleControl()
+
+    try:
+        while True:
+            pygame.event.pump()
+
+            # Steering
+            steer = wheel.get_axis(AXIS_STEER)
+            if abs(steer) < WHEEL_DEADZONE:
+                steer = 0.0
+            control.steer = clamp(steer, -1.0, 1.0)
+
+            # Throttle (in Logitech wheels: 1.0 = no press, -1.0 = fully pressed)
+            raw_throttle = wheel.get_axis(AXIS_THROTTLE)
+            throttle = 1.0 - (raw_throttle + 1) / 2
+            if throttle < PEDAL_DEADZONE:
+                throttle = 0.0
+            control.throttle = clamp(throttle, 0.0, 1.0)
+
+            # Brake
+            raw_brake = wheel.get_axis(AXIS_BRAKE)
+            brake = 1.0 - (raw_brake + 1) / 2
+            if brake < PEDAL_DEADZONE:
+                brake = 0.0
+            control.brake = clamp(brake, 0.0, 1.0)
+
+            # Apply control
+            vehicle.apply_control(control)
+
+            time.sleep(0.01)
+
+    except KeyboardInterrupt:
+        print("Exiting...")
+
+    finally:
+        vehicle.apply_control(carla.VehicleControl(throttle=0, brake=1))
+        vehicle.destroy()
+        pygame.quit()
+
+
+if __name__ == "__main__":
+    main()
