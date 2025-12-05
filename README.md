@@ -7,9 +7,9 @@ Dependency: [uv package manager](https://docs.astral.sh/uv/getting-started/insta
 ```
 # With running `CarlaUE4.exe -quality-level=Low`, execute following in project root directory
 uv sync
-uv run python src/ProVoice/drive.py
+uv run drive
 # in another terminal tab
-uv run python src/ProVoice/main.py participantid=001 environment=city secondary_task=none functionname="Adjust seat positioning" modeltype=combined state_model=xlstm w_fcd=0.7 
+uv run provoice participantid=001 environment=city secondary_task=none functionname="Adjust seat positioning" modeltype=combined state_model=xlstm w_fcd=0.7 
 ```
 
 This way it is using my GPU, but its just optional.
