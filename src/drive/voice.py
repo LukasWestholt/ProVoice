@@ -21,7 +21,7 @@ voice_engine = VoiceEngine()
 
 
 """"
-from ProVoice.voice import voice_engine
+from voice import voice_engine
 
 voice_engine.say_async("Das ist ein Test")
 """
