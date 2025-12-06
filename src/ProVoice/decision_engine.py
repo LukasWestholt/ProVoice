@@ -64,7 +64,8 @@ class XGBoostLoAStrategy(BaseStrategy):
             import joblib
             if model_path and os.path.exists(model_path):
                 self.model = joblib.load(model_path)
-        except Exception:
+        except Exception as e:
+            print(f"Error loading FCD model: {e}")
             self.model = None
         self.default_key = resolve_function_key(default_function)
         self.conservative = conservative
@@ -108,7 +109,8 @@ class StateLevelsLoAStrategy(BaseStrategy):
             import joblib
             if model_path and os.path.exists(model_path):
                 self.model = joblib.load(model_path)
-        except Exception:
+        except Exception as e:
+            print(f"Error loading state model: {e}")
             self.model = None
         self.default_key = resolve_function_key(default_function)
         self.conservative = conservative
@@ -127,7 +129,9 @@ class StateLevelsLoAStrategy(BaseStrategy):
         if s in ("true","1","t","yes","y"): return 1.0
         if s in ("false","0","f","no","n",""): return 0.0
         try: return float(s)
-        except Exception: return 0.0
+        except Exception as e:
+            print(f"Error parsing state value {x}: {e}")
+            return 0.0
 
     def _extract_features(self, state: Dict[str, Any]) -> Optional[np.ndarray]:
         cats = [str(state.get(k, "")) for k in _STATE_CAT]
@@ -167,7 +171,8 @@ class StateLevelsLoAStrategy(BaseStrategy):
             loa = _decide_from_probs(probs_pp, self.decision_method, self.expected_shift, self.quantile_tau)
             action, level = _policy_from_loa(loa, conservative=self.conservative)
             return {"action": action, "level": level, "LoA": loa, "message": "State model", "fcd": fcd, "probs": probs_pp, "profile": resolve_function_key(fn), "fallback": False}
-        except Exception:
+        except Exception as e:
+            print(f"Error in state model: {e}")
             fn = state.get("functionname") or self.default_key
             fcd = get_fcd_for_function(fn)
             return self._try_fcd_fallback(state, fn, fcd)
@@ -181,7 +186,8 @@ class StateXLSTMLoAStrategy(BaseStrategy):
             import torch
             if model_path and os.path.exists(model_path):
                 self.ckpt = torch.load(model_path, map_location="cpu")
-        except Exception:
+        except Exception as e:
+            print(f"Error loading state model: {e}")
             self.ckpt = None
         self.ok = self.ckpt is not None
         self.window = int(window)
@@ -199,7 +205,8 @@ class StateXLSTMLoAStrategy(BaseStrategy):
                 self.lstm.load_state_dict({k.replace("lstm.", ""): v for k, v in sd.items() if k.startswith("lstm.")}, strict=False)
                 self.proj.load_state_dict({k.replace("proj.", ""): v for k, v in sd.items() if k.startswith("proj.")}, strict=False)
                 self.head.load_state_dict({k.replace("head.", ""): v for k, v in sd.items() if k.startswith("head.")}, strict=False)
-            except Exception:
+            except Exception as e:
+                print(f"Error loading state model: {e}")
                 pass
 
     @staticmethod
@@ -244,7 +251,8 @@ class StateXLSTMLoAStrategy(BaseStrategy):
             action, level = _policy_from_loa(loa, conservative=self.conservative)
             fcd = get_fcd_for_function(fn)
             return {"action": action, "level": level, "LoA": loa, "message": "State XLSTM", "fcd": fcd, "probs": probs, "profile": resolve_function_key(fn), "fallback": False}
-        except Exception:
+        except Exception as e:
+            print(f"Error in state model: {e}")
             fn = state.get("functionname") or self.default_key
             return self._try_fcd_fallback(state, fn)
 

@@ -28,7 +28,8 @@ try:
     os.environ["KERAS_BACKEND"] = "torch"
     from keras.models import load_model  # type: ignore
     HAS_KERAS = True
-except Exception:
+except Exception as e:
+    print(e, "Error loading keras")
     load_model = None  # type: ignore
     HAS_KERAS = False
 
@@ -51,7 +52,8 @@ def _load_emotion_model(path: str) -> None:
             os.path.join(cv2.data.haarcascades, 'haarcascade_frontalface_default.xml')
         )
         _emotion_input_size = _emotion_model.input_shape[1:3]
-    except Exception:
+    except Exception as e:
+        print(e, "Error loading emotion model")
         _emotion_model = None
         _face_detector = None
         _emotion_input_size = None
@@ -91,19 +93,22 @@ class DataCollector:
         if self.visual_enabled:
             try:
                 self.cap = cv2.VideoCapture(self.cam_index)  # type: ignore
-            except Exception:
+            except Exception as e:
+                print(e, "Error opening camera")
                 self.cap = None
                 self.visual_enabled = False
             if HAS_MP:
                 try:
                     self.face_mesh = mp_face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True)  # type: ignore
-                except Exception:
+                except Exception as e:
+                    print(e, "Error initializing face mesh")
                     self.face_mesh = None
 
         if HAS_RPPG and OnlineRPPG is not None:
             try:
                 self.rppg_estimator = OnlineRPPG(frame_rate=20, window_size=80, batch_size=30, crop_size=256)  # type: ignore
-            except Exception:
+            except Exception as e:
+                print(e, "Error initializing rPPG estimator")
                 self.rppg_estimator = None
         else:
             self.rppg_estimator = None
@@ -148,7 +153,8 @@ class DataCollector:
             conf = float(preds[arg])
             label = {0: 'angry', 1: 'disgust', 2: 'fear', 3: 'happy', 4: 'sad', 5: 'surprise', 6: 'neutral'}.get(arg, 'neutral')
             return {'emotion': label, 'emotion_prob': round(conf, 3)}
-        except Exception:
+        except Exception as e:
+            print(e, "Error detecting emotion")
             return None
 
     @staticmethod
@@ -181,7 +187,8 @@ class DataCollector:
             left_score = np.linalg.norm(left_center - left_eye_center) / max(left_eye_width, 1e-6)
             right_score = np.linalg.norm(right_center - right_eye_center) / max(right_eye_width, 1e-6)
             return float((left_score + right_score) / 2.0)
-        except Exception:
+        except Exception as e:
+            print(e, "Error computing gaze score")
             return 0.0
 
     def get_gaze_score(self, frame) -> float:
@@ -195,7 +202,8 @@ class DataCollector:
             lm = results.multi_face_landmarks[0].landmark
             h, w, _ = frame.shape
             return self.compute_gaze_score(lm, w, h)
-        except Exception:
+        except Exception as e:
+            print(e, "Error computing gaze score")
             return 0.0
 
     def _visual_process(self, data: Dict[str, Any]) -> None:
@@ -227,7 +235,8 @@ class DataCollector:
                         self.bpm_history.append(data['bpm'])
                         if len(self.bpm_history) > 80:
                             self.bpm_history.pop(0)
-            except Exception:
+            except Exception as e:
+                print(e, "Error computing rPPG")
                 pass
 
         emo = self.detect_emotion(frame)
@@ -238,7 +247,8 @@ class DataCollector:
             try:
                 ret, frame_annot = myframe.frametest(frame)  # type: ignore
                 lab, eye, mouth = ret
-            except Exception:
+            except Exception as e:
+                print(e, "Error computing myframe")
                 frame_annot = frame
                 lab, eye, mouth = ([], 0.3, 0.5)
         else:
@@ -366,7 +376,8 @@ class DataCollector:
         try:
             if self.cap is not None:
                 self.cap.release()
-        except Exception:
+        except Exception as e:
+            print(e, "Error releasing camera")
             pass
         self.cap = None
 
@@ -383,7 +394,8 @@ class DataCollector:
         try:
             _, buffer = cv2.imencode('.jpg', frame)  # type: ignore
             return base64.b64encode(buffer).decode('utf-8')
-        except Exception:
+        except Exception as e:
+            print(e, "Error encoding latest frame")
             return None
 
     def get_latest(self) -> Dict[str, Any]:
@@ -395,6 +407,7 @@ class DataCollector:
             try:
                 _, buffer = cv2.imencode('.jpg', frame)  # type: ignore
                 img_b64 = base64.b64encode(buffer).decode('utf-8')
-            except Exception:
+            except Exception as e:
+                print(e, "Error encoding latest frame")
                 img_b64 = None
         return {"data": data, "frame_b64": img_b64}
