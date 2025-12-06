@@ -1,7 +1,9 @@
+import os
 
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
+os.environ["KERAS_BACKEND"] = "torch"
 from keras.preprocessing import image
 
 def load_image(image_path, grayscale=False, target_size=None):

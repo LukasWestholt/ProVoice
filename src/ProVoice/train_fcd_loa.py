@@ -5,7 +5,7 @@ from sklearn.metrics import classification_report, f1_score, hamming_loss
 from sklearn.multioutput import MultiOutputClassifier
 
 DATA_CSV  = pathlib.Path('data/processed_data/fcd_out.csv')
-MODEL_OUT = pathlib.Path('ProVoice/trained_models/fcd_levels.pkl')
+MODEL_OUT = pathlib.Path('trained_models/fcd_levels.pkl')
 RANDOM_SEED = 42
 BY_GROUP = False 
 

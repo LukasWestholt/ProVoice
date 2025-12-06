@@ -25,6 +25,7 @@ HAS_MP = True
 
 
 try:
+    os.environ["KERAS_BACKEND"] = "torch"
     from keras.models import load_model  # type: ignore
     HAS_KERAS = True
 except Exception:
@@ -67,7 +68,7 @@ class DataCollector:
         decision_engine: Optional[Any] = None,
         actuator: Optional[Any] = None,
         function_name: str = "fatigue_alert",
-        fer_model_path: str = './ProVoice/trained_models/fer2013_mini_XCEPTION.102-0.66.hdf5',
+        fer_model_path: str = './trained_models/fer2013_mini_XCEPTION.102-0.66.hdf5',
         cam_index: int = 0,
         static_context: Optional[Dict[str, Any]] = None,  
     ) -> None:
