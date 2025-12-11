@@ -51,8 +51,10 @@ CAMERA_SMOOTH_YAW = 0.85
 ENABLE_SYNC_MODE = True
 
 # VK codes for GetAsyncKeyState (keyboard utility controls)
-VK_ESCAPE = 0x1B
 
+VK_SHIFT = 0x10
+VK_SPACE = 0x20
+VK_ESCAPE = 0x1B
 # ---------- WHEEL CONFIG (Logitech G29/G920 style) ----------
 WHEEL_DEADZONE = 0.05
 PEDAL_DEADZONE = 0.02
@@ -114,9 +116,22 @@ def spawn_vehicle(world, spawn_points):
         bp.set_attribute("color", bp.get_attribute("color").recommended_values[0])
     if not spawn_points:
         raise RuntimeError("No spawn points available")
+    
     vehicle = world.spawn_actor(bp, spawn_points[0])
     vehicle.set_autopilot(False)
-    print("[INFO] Spawned 'vehicle.dodge.charger_2020'")
+    print("[INFO] Spawned 'vehicle.dodge.charger_2020' (id={})".format(vehicle.id))
+
+    # === Persist the vehicle id to a file for other processes to read ===
+    try:
+        id_file = os.path.join(os.getcwd(), "vehicle_id.txt")
+        tmp_file = id_file + ".tmp"
+        with open(tmp_file, "w") as f:
+            f.write(str(vehicle.id))
+        os.replace(tmp_file, id_file)
+        print(f"[INFO] Written vehicle id to {id_file}")
+    except Exception as e:
+        print("[WARN] Failed to write vehicle id file:", e)
+
     return vehicle
 
 
@@ -203,8 +218,8 @@ def init_wheel():
     pygame.init()
     pygame.joystick.init()
     if pygame.joystick.get_count() == 0:
-        print("[ERROR] No wheel detected. Plug in the wheel and try again.")
-        sys.exit(1)
+        print("[WARN] No wheel detected. Falling back to keyboard control.")
+        return None  
     js = pygame.joystick.Joystick(0)
     js.init()
     print(f"[INFO] Detected wheel: {js.get_name()}")
@@ -238,7 +253,7 @@ def main():
     )
     print("Map selection: " + MAP_SELECTION)
 
-    # Init wheel
+    # Init wheel (or None)
     wheel = init_wheel()
 
     client = carla.Client("127.0.0.1", 2000)
@@ -260,6 +275,8 @@ def main():
     interrupted = False
     now = time.time()
     next_int_at = next_interrupt_time(now)
+
+    id_file = os.path.join(os.getcwd(), "vehicle_id.txt")
 
     try:
         vehicle = spawn_vehicle(world, spawn_points)
@@ -293,17 +310,21 @@ def main():
 
             # While interrupted: full brake, ignore wheel axes
             if interrupted:
-                # Check continue button on wheel
-                for event in events:
-                    if (
-                        event.type == pygame.JOYBUTTONDOWN
-                        and event.button == BUTTON_CONTINUE
-                    ):
+                # check physical wheel
+                if wheel is not None:
+                    for event in events:
+                        if event.type == pygame.JOYBUTTONDOWN and event.button == BUTTON_CONTINUE:
+                            interrupted = False
+                            next_int_at = next_interrupt_time(now)
+                            print("Continuing simulation...")
+                            break
+                else:
+                    if key_down(ord('E')):
                         interrupted = False
                         next_int_at = next_interrupt_time(now)
-                        print("Continuing simulation...")
-                        break
+                        print("Continuing simulation via keyboard E...")
 
+                # stay full brake
                 ctrl = carla.VehicleControl()
                 ctrl.throttle = 0.0
                 ctrl.brake = 1.0
@@ -328,31 +349,77 @@ def main():
                 reset_to_nearest_spawn(vehicle, spawn_points)
             r_prev = r_now
 
-            # Steering from wheel axis
-            steer = wheel.get_axis(AXIS_STEER)
-            if abs(steer) < WHEEL_DEADZONE:
-                steer = 0.0
-            steer = clamp(steer, -1.0, 1.0)
+            if wheel is not None:
+                # Steering from wheel axis
+                steer = wheel.get_axis(AXIS_STEER)
+                if abs(steer) < WHEEL_DEADZONE:
+                    steer = 0.0
+                steer = clamp(steer, -1.0, 1.0)
 
-            # Throttle: Logitech style 1.0 (not pressed) to -1.0 (fully pressed)
-            raw_throttle = wheel.get_axis(AXIS_THROTTLE)
-            throttle = 1.0 - (raw_throttle + 1.0) / 2.0  # map to 0..1
-            if throttle < PEDAL_DEADZONE:
-                throttle = 0.0
-            throttle = clamp(throttle, 0.0, 1.0)
+                # Throttle: Logitech style 1.0 (not pressed) to -1.0 (fully pressed)
+                raw_throttle = wheel.get_axis(AXIS_THROTTLE)
+                throttle = 1.0 - (raw_throttle + 1.0) / 2.0  # map to 0..1
+                if throttle < PEDAL_DEADZONE:
+                    throttle = 0.0
+                throttle = clamp(throttle, 0.0, 1.0)
 
-            # Brake pedal
-            raw_brake = wheel.get_axis(AXIS_BRAKE)
-            brake = 1.0 - (raw_brake + 1.0) / 2.0  # map to 0..1
-            if brake < PEDAL_DEADZONE:
-                brake = 0.0
-            brake = clamp(brake, 0.0, 1.0)
+                # Brake pedal
+                raw_brake = wheel.get_axis(AXIS_BRAKE)
+                brake = 1.0 - (raw_brake + 1.0) / 2.0  # map to 0..1
+                if brake < PEDAL_DEADZONE:
+                    brake = 0.0
+                brake = clamp(brake, 0.0, 1.0)
+            else:
+                # === Full WASD fallback (consistent with drive.py) ===
+                # Use GetAsyncKeyState instead of pygame.key to keep behavior consistent with drive.py
+                forward = key_down(ord('W'))
+                reverse = key_down(ord('S'))
+                left = key_down(ord('A'))
+                right = key_down(ord('D'))
+                brake_key = key_down(VK_SPACE)
+                boost = key_down(VK_SHIFT)
+                acknowledge = key_down(ord('E'))
 
-            ctrl = carla.VehicleControl()
-            ctrl.steer = steer
-            ctrl.throttle = throttle
-            ctrl.brake = brake
-            ctrl.reverse = False  # no reverse in this simple mapping
+                if not hasattr(main, "_fallback_steer"):
+                    main._fallback_steer = 0.0
+
+                if left and not right:
+                    main._fallback_steer -= 0.03     # STEER_STEP
+                elif right and not left:
+                    main._fallback_steer += 0.03
+                else:
+                    main._fallback_steer *= (1.0 - 0.18)  # STEER_DECAY
+                    if abs(main._fallback_steer) < 1e-3:
+                        main._fallback_steer = 0.0
+
+                steer = clamp(main._fallback_steer, -1.0, 1.0)
+
+                if brake_key:
+                    throttle = 0.0
+                    brake = 1.0
+                else:
+                    throttle = 0.0
+                    brake = 0.0
+                    rev = False
+
+                    if forward and not reverse:
+                        throttle = 0.55    # BASE_THROTTLE
+                    elif reverse and not forward:
+                        throttle = 0.55
+                        rev = True
+
+                    # boost
+                    if boost and throttle > 0.0:
+                        throttle *= 1.45   # BOOST_MULTIPLIER
+
+                    throttle = clamp(throttle, 0.0, 1.0)
+
+                ctrl = carla.VehicleControl()
+                ctrl.steer = steer
+                ctrl.throttle = throttle
+                ctrl.brake = brake
+                ctrl.reverse = reverse and not forward
+
 
             vehicle.apply_control(ctrl)
 
@@ -367,11 +434,22 @@ def main():
     except KeyboardInterrupt:
         print("[INFO] Interrupted by user.")
     finally:
+        # restore settings
         if ENABLE_SYNC_MODE:
             try:
                 world.apply_settings(original_settings)
             except Exception:
                 pass
+
+        # delete vehicle_id 
+        try:
+            if os.path.exists(id_file):
+                os.remove(id_file)
+                print(f"[INFO] Removed vehicle id file: {id_file}")
+        except Exception as e:
+            print("[WARN] Could not remove vehicle id file:", e)
+
+        # destory vehicle
         if vehicle is not None:
             try:
                 vehicle.set_autopilot(False)
@@ -382,6 +460,7 @@ def main():
                 print("[INFO] Vehicle destroyed.")
             except Exception as e:
                 print("[WARN] Could not destroy vehicle: " + str(e))
+
         pygame.quit()
         print("[INFO] Done.")
 

@@ -1,12 +1,15 @@
-# =========================================
-# file: main.py
-#   python main.py participantid=001 environment=city secondary_task=none functionname="Adjust seat positioning" modeltype=combined state_model=xlstm w_fcd=0.7
-#   python main.py participantid=001 environment=city secondary_task=none functionname="Adjust seat positioning" modeltype=state state_model=xlstm
-#   python main.py participantid=001 environment=city secondary_task=none functionname="Adjust seat positioning" modeltype=fcd
-# =========================================Adjust in-car temperature
 from __future__ import annotations
 import sys
 import time
+import os
+
+try:
+    import carla
+    HAS_CARLA = True
+except Exception:
+    carla = None  # type: ignore
+    HAS_CARLA = False
+
 from ProVoice.data_collector import DataCollector
 from ProVoice.logger import Logger
 from ProVoice.decision_engine import (
@@ -46,6 +49,76 @@ def _parse_kv_argv(argv):
         k, v = tok.split("=", 1)
         out[k.strip().lower()] = v.strip()
     return out
+
+def read_vehicle_id(path: str | None = None, wait_seconds: float = 10.0) -> int | None:
+    """
+    Read the vehicle ID from src/drive/vehicle_id.txt relative to the parent directory of this file.
+    """
+    # Directory of the current file, e.g., .../src/ProVoice/
+    current_file_dir = os.path.dirname(os.path.abspath(__file__))
+
+    # Parent directory, i.e., src/
+    src_dir = os.path.dirname(current_file_dir)
+
+    # Default file location: src/drive/vehicle_id.txt
+    default_path = os.path.join(src_dir, "drive", "vehicle_id.txt")
+
+    # Use default_path if path is not specified
+    path = path or default_path
+
+    print(f"[INFO] Waiting for vehicle id file at: {path}")
+
+    deadline = time.time() + float(wait_seconds)
+    while time.time() < deadline:
+        try:
+            if os.path.exists(path):
+                with open(path, "r") as f:
+                    raw = f.read().strip()
+                if raw:
+                    try:
+                        vid = int(raw)
+                        print(f"[INFO] Read vehicle id {vid} from {path}")
+                        return vid
+                    except ValueError:
+                        print(f"[WARN] Invalid vehicle id content: {raw!r}")
+                else:
+                    print(f"[WARN] vehicle_id file {path} empty, waiting...")
+        except Exception as e:
+            print(f"[WARN] Error reading vehicle id file {path}: {e}")
+
+        time.sleep(0.1)
+
+    print(f"[WARN] vehicle_id file not found at {path} after {wait_seconds}s")
+    return None
+
+
+def get_carla_vehicle_by_id(actor_id: int, host: str = "127.0.0.1", port: int = 2000, timeout: float = 2.0):
+    """
+    Connect to CARLA and return the actor (or None).
+    Note: read-only; do not call apply_control on this actor.
+    """
+    if not HAS_CARLA:
+        print("[WARN] CARLA python API not available in this process.")
+        return None
+    try:
+        client = carla.Client(host, port)
+        client.set_timeout(timeout)
+        world = client.get_world()
+        actor = world.get_actor(actor_id)
+        if actor is None:
+            print(f"[WARN] No actor with id {actor_id} in CARLA world.")
+            return None
+        # Check if the actor is a vehicle
+        if not actor.type_id.startswith("vehicle"):
+            print(f"[WARN] Actor {actor_id} is not a vehicle (type: {actor.type_id})")
+        else:
+            print(f"[INFO] Connected to CARLA vehicle actor id={actor_id} type={actor.type_id}")
+        return actor
+    except Exception as e:
+        print("[WARN] Error connecting to CARLA or fetching actor:", e)
+        return None
+
+
 
 def main():
     args = _parse_kv_argv(sys.argv)
@@ -163,11 +236,36 @@ def main():
         "functionname": functionname,
         "emotion": emotion,
     }
+
+    # ---------------------------------------------------------------------
+    # Add: Read vehicle_id and attempt to connect to CARLA to get the vehicle actor (optional)
+    # ---------------------------------------------------------------------
+    vehicle_actor = None
+    # Read vehicle_id; wait up to 10 seconds to allow the wheel script to write the file (path can be changed via VEHICLE_ID_PATH).
+    vehicle_id = read_vehicle_id(wait_seconds=10.0)
+
+    if vehicle_id is not None and HAS_CARLA:
+        vehicle_actor = get_carla_vehicle_by_id(vehicle_id)
+        if vehicle_actor is None:
+            print("[WARN] Could not obtain vehicle actor from CARLA. DataCollector will run without carla_vehicle.")
+    else:
+        if vehicle_id is None:
+            print("[WARN] No vehicle_id available; DataCollector will run without carla_vehicle.")
+        elif not HAS_CARLA:
+            print("[WARN] CARLA API not available in this process; DataCollector will run without carla_vehicle.")
+
+    # Create the data collector, passing in carla_vehicle (if available)
     data_collector = DataCollector(
-        visual=True, physiological=True, context=True, sample_rate=20.0,
-        logger=logger, decision_engine=strategy, actuator=actuator,
+        visual=True,
+        physiological=True,
+        context=True,
+        sample_rate=20.0,
+        logger=logger,
+        decision_engine=strategy,
+        actuator=actuator,
         function_name=functionname,
         static_context=static_context,
+        carla_vehicle=vehicle_actor,  # might be None
     )
 
     dashboard.data_collector = data_collector
@@ -176,3 +274,7 @@ def main():
     data_collector.start()
 
     dashboard.app.run(debug=False, host="0.0.0.0", port=8050, use_reloader=False, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

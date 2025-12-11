@@ -73,6 +73,7 @@ class DataCollector:
         fer_model_path: str = './trained_models/fer2013_mini_XCEPTION.102-0.66.hdf5',
         cam_index: int = 0,
         static_context: Optional[Dict[str, Any]] = None,  
+        carla_vehicle: Optional[Any] = None,
     ) -> None:
         self.visual_enabled = bool(visual and HAS_CV2)
         self.phys_enabled = bool(physiological)
@@ -90,6 +91,15 @@ class DataCollector:
 
         self.cap = None
         self.face_mesh = None
+        self.carla_vehicle = carla_vehicle
+        # 如果有 CARLA actor，尝试获取 vehicle_id
+        self.vehicle_id = None
+        if self.carla_vehicle is not None:
+            try:
+                self.vehicle_id = getattr(self.carla_vehicle, "id", None)
+            except Exception as e:
+                print("[DataCollector] Error getting vehicle_id from CARLA actor:", e)
+                
         if self.visual_enabled:
             try:
                 self.cap = cv2.VideoCapture(self.cam_index)  # type: ignore
@@ -296,7 +306,7 @@ class DataCollector:
 
     def collect_data(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {}
-
+        
         if self.visual_enabled:
             self._visual_process(data)
 
@@ -304,13 +314,22 @@ class DataCollector:
             data['heart_rate'] = random.randint(60, 100)
 
         if self.context_enabled:
-            data['speed'] = int(os.getenv('PV_SPEED', random.randint(0, 120)))
-
+            speed = 0
+            if self.carla_vehicle is not None:
+                try:
+                    vel = self.carla_vehicle.get_velocity()
+                    speed = (vel.x**2 + vel.y**2 + vel.z**2)**0.5  
+                    speed = int(speed * 3.6)  
+                except Exception as e:
+                    print("[DataCollector] Error reading vehicle speed:", e)
+                    speed = 0
+            else:
+                speed = int(os.getenv('PV_SPEED', random.randint(0, 120)))
+            data['speed'] = speed
 
         data['timestamp'] = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
 
         ctx = dict(self.static_context)
-
         ctx['functionname'] = ctx.get('functionname') or self.functionname
         for k, v in ctx.items():
             if v not in (None, ""):
@@ -321,7 +340,9 @@ class DataCollector:
 
         with self._lock:
             self.latest_data = dict(data)
+
         return data
+
 
 
     def _run_loop(self) -> None:
