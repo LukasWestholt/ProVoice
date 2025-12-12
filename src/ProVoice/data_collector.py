@@ -13,13 +13,13 @@ import numpy as np
 import mediapipe as mp
 mp_face_mesh = mp.solutions.face_mesh if mp else None
 
-# from rPPG.rppg_infer_simple import OnlineRPPG
-OnlineRPPG = None
+from rPPG.rppg_infer_simple import OnlineRPPG
 from yolov5_deepsort_driverdistracted_driving_behavior_detection import myframe  # type: ignore
 
 HAS_CV2 = True
 HAS_MYFRAME = True
 HAS_RPPG = False
+HAS_RPPG = True
 HAS_NP = True
 HAS_MP = True
 
@@ -116,7 +116,7 @@ class DataCollector:
 
         if HAS_RPPG and OnlineRPPG is not None:
             try:
-                self.rppg_estimator = OnlineRPPG(frame_rate=20, window_size=80, batch_size=30, crop_size=256)  # type: ignore
+                self.rppg_estimator = OnlineRPPG(frame_rate=20, window_size=80, batch_size=30, crop_size=72)  # type: ignore
             except Exception as e:
                 print(e, "Error initializing rPPG estimator")
                 self.rppg_estimator = None
