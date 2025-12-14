@@ -21,7 +21,7 @@ dependencies = [
     "torchvision>=0.24.1",
     "tqdm>=4.67.1",
     "pygame>=2.6.1",
-    "yolov5-deepsort-driverdistracted-driving-behavior-detection",
+    "yolov5-deepsort-driverdistracted-driving-behavior-detection>=0.1.0",
     "keras>=3.12.0",
     "pandas-stubs==2.3.3.251201",
     "joblib>=1.5.2",

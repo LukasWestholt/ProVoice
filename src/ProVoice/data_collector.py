@@ -6,6 +6,7 @@ import os
 import random
 import threading
 import time
+import sys
 from typing import Any, Dict, Optional, Tuple
 
 import cv2
@@ -18,7 +19,6 @@ from yolov5_deepsort_driverdistracted_driving_behavior_detection import myframe 
 
 HAS_CV2 = True
 HAS_MYFRAME = True
-HAS_RPPG = False
 HAS_RPPG = True
 HAS_NP = True
 HAS_MP = True
@@ -37,7 +37,6 @@ _emotion_model = None
 _face_detector = None
 _emotion_input_size: Optional[Tuple[int, int]] = None
 
-
 def _load_emotion_model(path: str) -> None:
     global _emotion_model, _face_detector, _emotion_input_size
     if not (HAS_KERAS and HAS_CV2):
@@ -45,18 +44,12 @@ def _load_emotion_model(path: str) -> None:
     if _emotion_model is not None:
         return
     if not os.path.exists(path):
-        return
-    try:
-        _emotion_model = load_model(path, compile=False)  # type: ignore
-        _face_detector = cv2.CascadeClassifier(  # type: ignore
-            os.path.join(cv2.data.haarcascades, 'haarcascade_frontalface_default.xml')
-        )
-        _emotion_input_size = _emotion_model.input_shape[1:3]
-    except Exception as e:
-        print(e, "Error loading emotion model")
-        _emotion_model = None
-        _face_detector = None
-        _emotion_input_size = None
+        raise FileNotFoundError(path)
+    _emotion_model = load_model(path, compile=False)  # type: ignore
+    _face_detector = cv2.CascadeClassifier(  # type: ignore
+        os.path.join(cv2.data.haarcascades, 'haarcascade_frontalface_default.xml')
+    )
+    _emotion_input_size = _emotion_model.input_shape[1:3]
 
 
 class DataCollector:
@@ -70,7 +63,7 @@ class DataCollector:
         decision_engine: Optional[Any] = None,
         actuator: Optional[Any] = None,
         function_name: str = "fatigue_alert",
-        fer_model_path: str = './trained_models/fer2013_mini_XCEPTION.102-0.66.hdf5',
+        fer_model_path: str = './src/ProVoice/trained_models/fer2013_mini_XCEPTION.102-0.66.hdf5',
         cam_index: int = 0,
         static_context: Optional[Dict[str, Any]] = None,  
         carla_vehicle: Optional[Any] = None,
@@ -120,6 +113,7 @@ class DataCollector:
             except Exception as e:
                 print(e, "Error initializing rPPG estimator")
                 self.rppg_estimator = None
+                raise e
         else:
             self.rppg_estimator = None
 
@@ -144,13 +138,10 @@ class DataCollector:
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
-    def detect_emotion(self, frame) -> Optional[Dict[str, Any]]:
-
-        if _emotion_model is None or _face_detector is None or _emotion_input_size is None:
+    def detect_emotion(self, faces, gray) -> Optional[Dict[str, Any]]:
+        if _emotion_model is None or _emotion_input_size is None:
             return None
         try:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)  # type: ignore
-            faces = _face_detector.detectMultiScale(gray, 1.3, 5)  # type: ignore
             if len(faces) == 0:
                 return None
             x, y, w, h = faces[0]
@@ -221,6 +212,7 @@ class DataCollector:
             return
         ok, frame = self.cap.read()
         if not ok:
+            print("not okay")
             self.latest_frame = None
             return
 
@@ -229,27 +221,29 @@ class DataCollector:
         data['gaze_score'] = round(float(gaze_score), 3)
         data['gaze_distracted'] = bool(gaze_score > 0.20)
 
-        # rPPG 
-        if self.rppg_estimator is not None:
-            try:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)  # type: ignore
-                faces = _face_detector.detectMultiScale(gray, 1.3, 5) if _face_detector is not None else []  # type: ignore
-                if len(faces) > 0:
-                    x, y, w, h = faces[0]
-                    face_roi = frame[y:y + h, x:x + w]
-                    face_roi = cv2.resize(face_roi, (256, 256))  # type: ignore
-                    bpm = self.rppg_estimator.add_frame(face_roi)
-                    if bpm is not None:
-                        data['bpm'] = round(float(bpm), 1)
-                        data['heart_rate'] = data['bpm']
-                        self.bpm_history.append(data['bpm'])
-                        if len(self.bpm_history) > 80:
-                            self.bpm_history.pop(0)
-            except Exception as e:
-                print(e, "Error computing rPPG")
-                pass
+        if _face_detector is not None and (
+                self.rppg_estimator is not None or (_emotion_model is not None and _emotion_input_size is not None)):
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)  # type: ignore
+            faces = _face_detector.detectMultiScale(gray, 1.3, 5)  # type: ignore
+        else:
+            gray = None
+            faces = []
 
-        emo = self.detect_emotion(frame)
+        # rPPG
+        if self.rppg_estimator is not None:  # type: ignore
+            if len(faces) > 0:
+                x, y, w, h = faces[0]
+                face_roi = frame[y:y + h, x:x + w]
+                #face_roi = cv2.resize(face_roi, (256, 256))  # type: ignore
+                bpm = self.rppg_estimator.add_frame(face_roi)
+                if bpm is not None:
+                    data['bpm'] = round(float(bpm), 1)
+                    data['heart_rate'] = data['bpm']
+                    self.bpm_history.append(data['bpm'])
+                    if len(self.bpm_history) > 80:
+                        self.bpm_history.pop(0)
+
+        emo = self.detect_emotion(faces, gray)
         if emo:
             data.update(emo)  # emotion, emotion_prob
 
