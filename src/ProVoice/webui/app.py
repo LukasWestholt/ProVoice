@@ -1,4 +1,5 @@
-import eventlet
+import asyncio
+
 import flask
 from dash import Dash, html, dcc
 import dash_bootstrap_components as dbc
@@ -7,7 +8,7 @@ from flask_socketio import SocketIO
 from ProVoice.data_collector import DataCollector
 
 server = flask.Flask(__name__)
-socketio = SocketIO(server, cors_allowed_origins="*", async_mode="eventlet")
+socketio = SocketIO(server, cors_allowed_origins="*", async_mode="aiohttp")
 
 connected_clients = set()
 
@@ -90,7 +91,7 @@ app.layout = dbc.Container([
     ]),
 ], fluid=True)
 
-def emit_data_periodically():
+async def emit_data_periodically():
     while True:
         if data_collector is None:
             continue
@@ -110,9 +111,9 @@ def emit_data_periodically():
         for sid in connected_clients:
             socketio.emit('new_data', latest_data, to=sid)
             print(sid, "emitted", "latest_data")
-        eventlet.sleep(0.02)
+        await asyncio.sleep(0.02)
 
-eventlet.spawn(emit_data_periodically)
+asyncio.create_task(emit_data_periodically())
 
 @socketio.on('connect')
 def connect(sid):
