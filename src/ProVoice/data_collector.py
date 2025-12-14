@@ -6,7 +6,6 @@ import os
 import random
 import threading
 import time
-import sys
 from typing import Any, Dict, Optional, Tuple
 
 import cv2
@@ -28,7 +27,7 @@ try:
     os.environ["KERAS_BACKEND"] = "torch"
     from keras.models import load_model  # type: ignore
     HAS_KERAS = True
-except Exception as e:
+except NotImplementedError as e:
     print(e, "Error loading keras")
     load_model = None  # type: ignore
     HAS_KERAS = False
@@ -90,27 +89,27 @@ class DataCollector:
         if self.carla_vehicle is not None:
             try:
                 self.vehicle_id = getattr(self.carla_vehicle, "id", None)
-            except Exception as e:
+            except NotImplementedError as e:
                 print("[DataCollector] Error getting vehicle_id from CARLA actor:", e)
                 
         if self.visual_enabled:
             try:
                 self.cap = cv2.VideoCapture(self.cam_index)  # type: ignore
-            except Exception as e:
+            except NotImplementedError as e:
                 print(e, "Error opening camera")
                 self.cap = None
                 self.visual_enabled = False
             if HAS_MP:
                 try:
                     self.face_mesh = mp_face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True)  # type: ignore
-                except Exception as e:
+                except NotImplementedError as e:
                     print(e, "Error initializing face mesh")
                     self.face_mesh = None
 
         if HAS_RPPG and OnlineRPPG is not None:
             try:
                 self.rppg_estimator = OnlineRPPG(frame_rate=20, window_size=80, batch_size=30, crop_size=72)  # type: ignore
-            except Exception as e:
+            except NotImplementedError as e:
                 print(e, "Error initializing rPPG estimator")
                 self.rppg_estimator = None
                 raise e
@@ -138,6 +137,9 @@ class DataCollector:
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
+    def __del__(self):
+        self.stop()
+
     def detect_emotion(self, faces, gray) -> Optional[Dict[str, Any]]:
         if _emotion_model is None or _emotion_input_size is None:
             return None
@@ -154,7 +156,7 @@ class DataCollector:
             conf = float(preds[arg])
             label = {0: 'angry', 1: 'disgust', 2: 'fear', 3: 'happy', 4: 'sad', 5: 'surprise', 6: 'neutral'}.get(arg, 'neutral')
             return {'emotion': label, 'emotion_prob': round(conf, 3)}
-        except Exception as e:
+        except NotImplementedError as e:
             print(e, "Error detecting emotion")
             return None
 
@@ -188,7 +190,7 @@ class DataCollector:
             left_score = np.linalg.norm(left_center - left_eye_center) / max(left_eye_width, 1e-6)
             right_score = np.linalg.norm(right_center - right_eye_center) / max(right_eye_width, 1e-6)
             return float((left_score + right_score) / 2.0)
-        except Exception as e:
+        except NotImplementedError as e:
             print(e, "Error computing gaze score")
             return 0.0
 
@@ -203,7 +205,7 @@ class DataCollector:
             lm = results.multi_face_landmarks[0].landmark
             h, w, _ = frame.shape
             return self.compute_gaze_score(lm, w, h)
-        except Exception as e:
+        except NotImplementedError as e:
             print(e, "Error computing gaze score")
             return 0.0
 
@@ -230,28 +232,28 @@ class DataCollector:
             faces = []
 
         # rPPG
-        if self.rppg_estimator is not None:  # type: ignore
-            if len(faces) > 0:
-                x, y, w, h = faces[0]
-                face_roi = frame[y:y + h, x:x + w]
-                #face_roi = cv2.resize(face_roi, (256, 256))  # type: ignore
-                bpm = self.rppg_estimator.add_frame(face_roi)
-                if bpm is not None:
-                    data['bpm'] = round(float(bpm), 1)
-                    data['heart_rate'] = data['bpm']
-                    self.bpm_history.append(data['bpm'])
-                    if len(self.bpm_history) > 80:
-                        self.bpm_history.pop(0)
+        # if self.rppg_estimator is not None:  # type: ignore
+        #     if len(faces) > 0:
+        #         x, y, w, h = faces[0]
+        #         face_roi = frame[y:y + h, x:x + w]
+        #         #face_roi = cv2.resize(face_roi, (256, 256))  # type: ignore
+        #         bpm = self.rppg_estimator.add_frame(face_roi)
+        #         if bpm is not None:
+        #             data['bpm'] = round(float(bpm), 1)
+        #             data['heart_rate'] = data['bpm']
+        #             self.bpm_history.append(data['bpm'])
+        #             if len(self.bpm_history) > 80:
+        #                 self.bpm_history.pop(0)
 
-        emo = self.detect_emotion(faces, gray)
-        if emo:
-            data.update(emo)  # emotion, emotion_prob
+        # emo = self.detect_emotion(faces, gray)
+        # if emo:
+        #     data.update(emo)  # emotion, emotion_prob
 
         if HAS_MYFRAME and myframe is not None:
             try:
                 ret, frame_annot = myframe.frametest(frame)  # type: ignore
                 lab, eye, mouth = ret
-            except Exception as e:
+            except NotImplementedError as e:
                 print(e, "Error computing myframe")
                 frame_annot = frame
                 lab, eye, mouth = ([], 0.3, 0.5)
@@ -314,7 +316,7 @@ class DataCollector:
                     vel = self.carla_vehicle.get_velocity()
                     speed = (vel.x**2 + vel.y**2 + vel.z**2)**0.5  
                     speed = int(speed * 3.6)  
-                except Exception as e:
+                except NotImplementedError as e:
                     print("[DataCollector] Error reading vehicle speed:", e)
                     speed = 0
             else:
@@ -368,11 +370,12 @@ class DataCollector:
                 if self.actuator and action is not None:
                     self.actuator.execute(action)
 
-            except Exception as e:
+            except NotImplementedError as e:
                 print('[DataCollector] loop error:', e)
 
             next_t += self.sampling_interval
             time.sleep(max(0.0, min(self.sampling_interval, next_t - time.monotonic())))
+        print("data collector stopped!")
 
     def start(self) -> None:
         if self._running:
@@ -382,6 +385,7 @@ class DataCollector:
         self._thread.start()
 
     def stop(self) -> None:
+        self.rppg_estimator.stop()
         self._running = False
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -391,7 +395,7 @@ class DataCollector:
         try:
             if self.cap is not None:
                 self.cap.release()
-        except Exception as e:
+        except NotImplementedError as e:
             print(e, "Error releasing camera")
             pass
         self.cap = None
@@ -409,7 +413,7 @@ class DataCollector:
         try:
             _, buffer = cv2.imencode('.jpg', frame)  # type: ignore
             return base64.b64encode(buffer).decode('utf-8')
-        except Exception as e:
+        except NotImplementedError as e:
             print(e, "Error encoding latest frame")
             return None
 
@@ -422,7 +426,7 @@ class DataCollector:
             try:
                 _, buffer = cv2.imencode('.jpg', frame)  # type: ignore
                 img_b64 = base64.b64encode(buffer).decode('utf-8')
-            except Exception as e:
+            except NotImplementedError as e:
                 print(e, "Error encoding latest frame")
                 img_b64 = None
         return {"data": data, "frame_b64": img_b64}

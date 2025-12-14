@@ -26,7 +26,7 @@ def load_csv(path: pathlib.Path):
             try:
                 feats = [float(row[k]) for k in FEATS]
                 y = [int(float(row[k])) for k in LEVELS]
-            except Exception:
+            except NotImplementedError:
                 continue
             X.append(feats)
             Y.append(y)
@@ -45,7 +45,7 @@ def build_model():
             reg_lambda=1.0
         )
         return OneVsRestClassifier(base)
-    except Exception:
+    except NotImplementedError:
         from sklearn.ensemble import RandomForestClassifier
         return MultiOutputClassifier(RandomForestClassifier(n_estimators=400, max_depth=12, class_weight='balanced', random_state=RANDOM_SEED))
 

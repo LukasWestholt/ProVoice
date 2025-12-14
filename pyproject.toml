@@ -28,10 +28,19 @@ dependencies = [
     "scikit-learn==1.7.0",
     "mmrphys",
     "pyttsx3>=2.99",
+    "flask-socketio>=5.5.1",
+    "websocket-client>=1.9.0",
+    "asyncio>=4.0.0",
+    "fastapi>=0.124.4",
+    "python-socketio>=5.15.0",
 ]
 
 [tool.uv]
 package = true
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 
 [tool.uv.sources]
 torch = [

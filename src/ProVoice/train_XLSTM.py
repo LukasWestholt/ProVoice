@@ -23,7 +23,7 @@ def as01(x: Any) -> float:
     if s in ('true','1','t','yes','y'): return 1.0
     if s in ('false','0','f','no','n','', 'nan','none','null'): return 0.0
     try: return float(s)
-    except Exception: return 0.0
+    except NotImplementedError: return 0.0
 
 def read_jsonl(path: pathlib.Path) -> List[Dict[str, Any]]:
     rows=[]
@@ -33,7 +33,7 @@ def read_jsonl(path: pathlib.Path) -> List[Dict[str, Any]]:
             if not line: continue
             try:
                 obj=json.loads(line)
-            except Exception:
+            except NotImplementedError:
                 continue
             rows.append(obj)
     return rows

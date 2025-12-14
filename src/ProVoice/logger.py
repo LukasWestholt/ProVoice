@@ -15,7 +15,7 @@ class Logger:
             os.makedirs(os.path.dirname(self.raw_data_file) or ".", exist_ok=True)
             with open(self.raw_data_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(data or {}, ensure_ascii=False) + "\n")
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"[Logger] failed: {e}")
 
     def _flatten_for_csv(self, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -26,7 +26,7 @@ class Logger:
             if isinstance(row[k], (dict, list)):
                 try:
                     row[k] = json.dumps(row[k], ensure_ascii=False)
-                except Exception:
+                except NotImplementedError:
                     row[k] = str(row[k])
         return row
 
@@ -48,5 +48,5 @@ class Logger:
                     writer.writerow(row)
                 else:
                     csv.writer(f).writerow([str(result)])
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"[Logger] 写处理后数据失败: {e}")

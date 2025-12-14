@@ -1,12 +1,17 @@
 from __future__ import annotations
+
 import sys
+import threading
 import time
 import os
+
+from flask import Flask
+from werkzeug.serving import make_server
 
 try:
     import carla
     HAS_CARLA = True
-except Exception:
+except NotImplementedError:
     carla = None  # type: ignore
     HAS_CARLA = False
 
@@ -83,7 +88,7 @@ def read_vehicle_id(path: str | None = None, wait_seconds: float = 10.0) -> int 
                         print(f"[WARN] Invalid vehicle id content: {raw!r}")
                 else:
                     print(f"[WARN] vehicle_id file {path} empty, waiting...")
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"[WARN] Error reading vehicle id file {path}: {e}")
 
         time.sleep(0.1)
@@ -114,7 +119,7 @@ def get_carla_vehicle_by_id(actor_id: int, host: str = "127.0.0.1", port: int = 
         else:
             print(f"[INFO] Connected to CARLA vehicle actor id={actor_id} type={actor.type_id}")
         return actor
-    except Exception as e:
+    except NotImplementedError as e:
         print("[WARN] Error connecting to CARLA or fetching actor:", e)
         return None
 
@@ -146,7 +151,7 @@ def main():
                 conservative=True,
             )
             strategy = fcd_engine
-        except Exception as e:
+        except NotImplementedError as e:
             print("[main] FCD load error:", e)
             strategy = LoAZeroFallback("FCD model load error → LoA0")
 
@@ -158,7 +163,7 @@ def main():
                 conservative=True,
             )
             strategy = fcd_engine
-        except Exception as e:
+        except NotImplementedError as e:
             print("[main] FCD load error:", e)
             strategy = LoAZeroFallback("FCD model load error → LoA0")
     # STATE only
@@ -180,7 +185,7 @@ def main():
                     fcd_fallback=None,
                 )
             strategy = state_engine
-        except Exception as e:
+        except NotImplementedError as e:
             print("[main] STATE load error:", e)
             strategy = LoAZeroFallback("STATE model load error → LoA0")
 
@@ -193,12 +198,13 @@ def main():
                 default_function=functionname,
                 conservative=True,
             )
-        except Exception as e:
+        except NotImplementedError as e:
             print("[main] FCD load error:", e)
             fcd_engine = LoAZeroFallback("FCD model load error → LoA0")
         # STATE
         try:
             if state_model == "xlstm":
+                # TODO
                 state_engine = StateXLSTMLoAStrategy(
                     model_path="trained_models/state_xlstm.pt",
                     default_function=functionname,
@@ -213,7 +219,7 @@ def main():
                     prob_threshold=0.0,
                     fcd_fallback=None,
                 )
-        except Exception as e:
+        except NotImplementedError as e:
             print("[main] STATE load error:", e)
             state_engine = LoAZeroFallback("STATE model load error → LoA0")
 
@@ -224,7 +230,7 @@ def main():
                 w_fcd=w_fcd,
                 conservative=True,
             )
-        except Exception as e:
+        except NotImplementedError as e:
             print("[main] Combined init error:", e)
             strategy = fcd_engine if fcd_engine is not None else LoAZeroFallback("Combined init error → LoA0")
 
@@ -273,8 +279,18 @@ def main():
 
     data_collector.start()
 
-    dashboard.app.run(debug=False, host="0.0.0.0", port=8050, use_reloader=False, threaded=True)
-
+    ctx = dashboard.server.app_context()
+    ctx.push()
+    server = make_server("0.0.0.0", 8050, dashboard.server, threaded=True)
+    try:
+        print("Ready for requests on http://localhost:8050/")
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("KeyboardInterrupt received")
+    finally:
+        ctx.pop()
+        data_collector.stop()
+        print("app exiting cleanly")
 
 if __name__ == "__main__":
     main()

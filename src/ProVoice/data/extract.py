@@ -41,7 +41,7 @@ def load_records(path: pathlib.Path) -> List[Dict[str, Any]]:
                 obj = json.loads(line)
                 if isinstance(obj, dict):
                     recs.append(obj)
-            except Exception:
+            except NotImplementedError:
                 continue
     return recs
 
@@ -61,7 +61,7 @@ def to_float(x: Any) -> float | None:
         if x is None or x == '':
             return None
         return float(x)
-    except Exception:
+    except NotImplementedError:
         return None
 
 

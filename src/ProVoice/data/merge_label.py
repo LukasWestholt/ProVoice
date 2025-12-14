@@ -39,7 +39,7 @@ def main():
             if not line: continue
             try:
                 obj = json.loads(line)
-            except Exception:
+            except NotImplementedError:
                 continue
             cnt_all += 1
             sid = str(obj.get("segment_id","")).strip()
