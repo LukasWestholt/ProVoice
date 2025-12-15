@@ -16,10 +16,13 @@ class OnlineRPPG(RemoteVitalSigns):
     """
     def __init__(self, frame_rate: int = 20, crop_size: int = 72):
         self.ingest_count_frame = 0
-
-        site_packages = Path(site.getsitepackages()[1])
-        model_path = site_packages / "mmrphys" / "final_model_release" / "SCAMPS" / \
-                     "SCAMPS_MMRPhysSEF_BVP_RSP_RGBx180x9_SFSAM_Label_Epoch0.pth"
+        sitepackage_paths = site.getsitepackages()
+        model_path = None
+        for path in sitepackage_paths:
+            model_path = Path(path) / "mmrphys" / "final_model_release" / "SCAMPS" / \
+                         "SCAMPS_MMRPhysSEF_BVP_RSP_RGBx180x9_SFSAM_Label_Epoch0.pth"
+            if model_path.exists():
+                break
         config = {
             'model': {'path': model_path,
                       'type': 'torch', 'input_shape': {'num_frames': 181, 'channels': 3, 'height': crop_size, 'width': crop_size}},
