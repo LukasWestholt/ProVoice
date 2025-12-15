@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import signal
 import sys
 import threading
 import time
 import os
 
+import uvicorn
 from flask import Flask
 from werkzeug.serving import make_server
 
@@ -279,18 +282,20 @@ def main():
 
     data_collector.start()
 
-    ctx = dashboard.server.app_context()
-    ctx.push()
-    server = make_server("0.0.0.0", 8050, dashboard.server, threaded=True)
-    try:
-        print("Ready for requests on http://localhost:8050/")
-        server.serve_forever()
-    except KeyboardInterrupt:
+    config = uvicorn.Config(dashboard.app, host="0.0.0.0", port=8000, reload=False)
+    server = uvicorn.Server(config)
+
+    def handle_exit(sig, frame):
         print("KeyboardInterrupt received")
-    finally:
-        ctx.pop()
-        data_collector.stop()
-        print("app exiting cleanly")
+        if data_collector:
+            data_collector.stop()
+        server.should_exit = True
+
+    signal.signal(signal.SIGINT, handle_exit)
+    signal.signal(signal.SIGTERM, handle_exit)
+
+    server.run()
+    print("App exiting cleanly")
 
 if __name__ == "__main__":
     main()

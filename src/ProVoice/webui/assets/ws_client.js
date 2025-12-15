@@ -1,7 +1,7 @@
 console.log("WS client loaded");
 document.addEventListener('DOMContentLoaded', () => {
 
-    const socket = io('http://localhost:8050', {
+    const socket = io('http://localhost:8000', {
         transports: ['websocket'],  // force WebSocket only
         reconnection: true
     });

@@ -1,29 +1,53 @@
 import asyncio
+from contextlib import asynccontextmanager
 
-import flask
+import socketio
+from fastapi import FastAPI
+from fastapi.middleware.wsgi import WSGIMiddleware
+
 from dash import Dash, html, dcc
 import dash_bootstrap_components as dbc
-from flask_socketio import SocketIO
 
 from ProVoice.data_collector import DataCollector
 
-server = flask.Flask(__name__)
-socketio = SocketIO(server, cors_allowed_origins="*", async_mode="aiohttp")
 
-connected_clients = set()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    asyncio.create_task(emit_data_periodically())
+    print("Emitter task started")
+    yield
 
-# main.py 启动时将 data_collector 注入
-data_collector: DataCollector | None = None
+app = FastAPI(lifespan=lifespan)
+
+sio = socketio.AsyncServer(
+    async_mode="asgi",
+    cors_allowed_origins="*"
+)
+
+sio_app = socketio.ASGIApp(sio, socketio_path="/socket.io")
+app.mount("/socket.io", sio_app)
+
+
+connected_clients: set[str] = set()
 
 external_scripts = [
-    'https://cdn.socket.io/4.7.2/socket.io.min.js',
-    'https://cdn.plot.ly/plotly-3.3.1.min.js'
+    "https://cdn.socket.io/4.7.2/socket.io.min.js",
+    "https://cdn.plot.ly/plotly-3.3.1.min.js",
 ]
 
-app = Dash(__name__, server=server, external_stylesheets=[dbc.themes.BOOTSTRAP], external_scripts=external_scripts)
+dash_app = Dash(
+    __name__,
+    url_base_pathname="/",
+    # requests_pathname_prefix="/dash/",
+    # routes_pathname_prefix="/dash/",
+    external_stylesheets=[dbc.themes.BOOTSTRAP],
+    external_scripts=external_scripts,
+)
 
-app.layout = dbc.Container([
-    html.H2("ProVoice Driver State Dashboard", className='mt-4 mb-4 text-center'),
+data_collector: DataCollector | None = None
+
+dash_app.layout = dbc.Container([
+    html.H2("ProVoice Driver State Dashboard with WebSocket", className="mt-4 mb-4 text-center"),
     dbc.Row([
         dbc.Col([
             html.Img(id="live-image", style={"width": "720px", "height": "auto", "border": "1px solid #333",
@@ -91,37 +115,40 @@ app.layout = dbc.Container([
     ]),
 ], fluid=True)
 
+app.mount("/", WSGIMiddleware(dash_app.server))
+
+@sio.event
+async def connect(sid, environ):
+    connected_clients.add(sid)
+
+
+@sio.event
+async def disconnect(sid):
+    connected_clients.discard(sid)
+
+
+# =====================================================
+# Async data emitter (20 ms)
+# =====================================================
 async def emit_data_periodically():
     while True:
-        if data_collector is None:
+        if data_collector is None or not connected_clients:
+            await asyncio.sleep(0.02)
             continue
 
         # 图像流
-        img_b64 = data_collector.get_latest_frame()
-        img_src = f"data:image/jpeg;base64,{img_b64}" if img_b64 else None
-
+        frame_b64 = data_collector.get_latest_frame()
         # 数值
         latest_data = data_collector.get_latest_data()
+
         if latest_data is None:
+            await asyncio.sleep(0.02)
             continue
 
-        latest_data = latest_data.copy()
-        latest_data['frame'] = img_src
+        payload = latest_data.copy()
+        payload["frame"] = frame_b64
 
         for sid in connected_clients:
-            socketio.emit('new_data', latest_data, to=sid)
+            await sio.emit("new_data", payload, to=sid)
             print(sid, "emitted", "latest_data")
         await asyncio.sleep(0.02)
-
-asyncio.create_task(emit_data_periodically())
-
-@socketio.on('connect')
-def connect(sid):
-    connected_clients.add(sid)
-
-@socketio.on('disconnect')
-def disconnect(sid):
-    connected_clients.discard(sid)
-
-if __name__ == "__main__":
-    socketio.run(server, host="0.0.0.0", port=8050)

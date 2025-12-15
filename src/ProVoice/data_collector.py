@@ -214,7 +214,7 @@ class DataCollector:
             return
         ok, frame = self.cap.read()
         if not ok:
-            print("not okay")
+            # print("not okay")
             self.latest_frame = None
             return
 
