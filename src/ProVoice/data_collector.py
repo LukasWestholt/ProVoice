@@ -122,6 +122,7 @@ class DataCollector:
         self.latest_frame = None  # BGR
         self.latest_data: Dict[str, Any] = {}
         self.bpm_history: list = []
+        self.rr_history: list = []
         self.blink_count = 0
         self.yawn_count = 0
         self.perclos = 0.0
@@ -236,14 +237,23 @@ class DataCollector:
             if len(faces) > 0:
                 x, y, w, h = faces[0]
                 face_roi = frame[y:y + h, x:x + w]
-                bpm = self.rppg_estimator.add_frame(face_roi)
-                if bpm is not None:
-                    data['bpm'] = round(float(bpm), 1)
+                hr, rr = self.rppg_estimator.add_frame(face_roi)
+                if hr is not None:
+                    # Heart rate
+                    data['bpm'] = round(float(hr), 1)
                     data['heart_rate'] = data['bpm']
                     self.bpm_history.append(data['bpm'])
                     if len(self.bpm_history) > 80:
                         self.bpm_history.pop(0)
                     data['bpm_history'] = self.bpm_history
+                if rr is not None:
+                    # Respiratory Rate
+                    data['breaths-per-minute'] = round(float(rr), 1)
+                    data['respiratory_rate'] = data['breaths-per-minute']
+                    self.rr_history.append(data['breaths-per-minute'])
+                    if len(self.rr_history) > 80:
+                        self.rr_history.pop(0)
+                    data['rr_history'] = self.rr_history
 
         emo = self.detect_emotion(faces, gray)
         if emo:

@@ -11,6 +11,8 @@ class OnlineRPPG(RemoteVitalSigns):
     """
     A simple real-time rPPG interface that returns BPM when enough frames
     are accumulated.
+
+    See: https://physiologicailab.github.io/mmrphys-live/
     """
     def __init__(self, frame_rate: int = 20, crop_size: int = 72):
         self.ingest_count_frame = 0
@@ -41,7 +43,7 @@ class OnlineRPPG(RemoteVitalSigns):
         self.stop_event.set()
         self.inference_thread.join()
 
-    def add_frame(self, face_frame: np.ndarray):
+    def add_frame(self, face_frame: np.ndarray) -> tuple[float, float] | tuple[None, None]:
         """
         Add a single input frame and compute BPM when window is full.
         Returns:
@@ -50,7 +52,7 @@ class OnlineRPPG(RemoteVitalSigns):
 
         if self.stop_event.is_set():
             print("interrupt add_frame")
-            return None
+            return None, None
 
         # Resize to expected network input size
         processed_frame = cv2.cvtColor(face_frame, cv2.COLOR_BGR2RGB)
@@ -63,18 +65,16 @@ class OnlineRPPG(RemoteVitalSigns):
                                  timeout=0.01)
         except queue.Full:
             print("Frame queue full!")
-            return None
+            return None, None
 
         self.ingest_count_frame += 1
 
         try:
             data = self.result_queue.get(block=False)
         except queue.Empty:
-            return None
+            return None, None
         if data is None:
-            return None
+            return None, None
 
         face_frame, bvp, rsp, hr, rr, face_detected = data
-        bpm = hr
-        print(f"BPM: {bpm}")
-        return bpm
+        return hr, rr
