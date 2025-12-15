@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import signal
 import sys
-import threading
 import time
 import os
 
 import uvicorn
-from flask import Flask
-from werkzeug.serving import make_server
 
 try:
     import carla
@@ -285,7 +281,7 @@ def main():
     config = uvicorn.Config(dashboard.app, host="0.0.0.0", port=8000, reload=False)
     server = uvicorn.Server(config)
 
-    def handle_exit(sig, frame):
+    def handle_exit(_, __):
         print("KeyboardInterrupt received")
         if data_collector:
             data_collector.stop()

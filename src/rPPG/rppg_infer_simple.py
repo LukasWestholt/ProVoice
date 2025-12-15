@@ -1,4 +1,3 @@
-import random
 import threading
 import queue
 from pathlib import Path
@@ -13,15 +12,7 @@ class OnlineRPPG(RemoteVitalSigns):
     A simple real-time rPPG interface that returns BPM when enough frames
     are accumulated.
     """
-    def __init__(self,
-                 frame_rate: int = 20,
-                 window_size: int = 80,
-                 batch_size: int = 30,
-                 crop_size: int = 72,
-                 device: str = "cuda"):
-        self.window_size = window_size
-        self.batch_size = batch_size
-        self.device = device
+    def __init__(self, frame_rate: int = 20, crop_size: int = 72):
         self.ingest_count_frame = 0
 
         site_packages = Path(site.getsitepackages()[1])

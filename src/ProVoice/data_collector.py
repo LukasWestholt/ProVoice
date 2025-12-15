@@ -108,7 +108,7 @@ class DataCollector:
 
         if HAS_RPPG and OnlineRPPG is not None:
             try:
-                self.rppg_estimator = OnlineRPPG(frame_rate=20, window_size=80, batch_size=30, crop_size=72)  # type: ignore
+                self.rppg_estimator = OnlineRPPG(frame_rate=10, crop_size=72)  # type: ignore
             except NotImplementedError as e:
                 print(e, "Error initializing rPPG estimator")
                 self.rppg_estimator = None
@@ -310,7 +310,6 @@ class DataCollector:
             data['heart_rate'] = random.randint(60, 100)
 
         if self.context_enabled:
-            speed = 0
             if self.carla_vehicle is not None:
                 try:
                     vel = self.carla_vehicle.get_velocity()
