@@ -22,7 +22,7 @@ def main():
             if not line.strip(): continue
             try:
                 obj = json.loads(line)
-            except Exception:
+            except NotImplementedError:
                 continue
             sid = str(obj.get("segment_id","")).strip()
             if sid:

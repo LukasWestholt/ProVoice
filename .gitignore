@@ -217,7 +217,6 @@ $RECYCLE.BIN/
 # End of https://www.toptal.com/developers/gitignore/api/python,windows,linux
 
 CARLA_0.9.16/
-src/rPPG/
 src/driverDistractedDetection/
 .idea/
 **/data/*.csv

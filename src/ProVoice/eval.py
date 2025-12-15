@@ -35,7 +35,7 @@ def read_jsonl(path: pathlib.Path) -> List[Dict[str, Any]]:
                 continue
             try:
                 rows.append(json.loads(line))
-            except Exception:
+            except NotImplementedError:
                 continue
     return rows
 
@@ -45,26 +45,26 @@ def extract_frame_truth_pred(row: Dict[str, Any]) -> Tuple[Optional[np.ndarray],
     if all(k in row for k in LEVELS):
         try:
             y_true = np.array([int(float(row[k])) for k in LEVELS], dtype=np.int32)
-        except Exception:
+        except NotImplementedError:
             y_true = None
 
     pred_label = None
     if "LoA" in row and row["LoA"] is not None:
         try:
             pred_label = int(row["LoA"])
-        except Exception:
+        except NotImplementedError:
             pass
     if pred_label is None and "loa" in row and row["loa"] is not None:
         try:
             pred_label = int(row["loa"])
-        except Exception:
+        except NotImplementedError:
             pass
 
     probs = None
     if "probs" in row and isinstance(row["probs"], (list, tuple)) and len(row["probs"]) == 5:
         try:
             probs = [float(x) for x in row["probs"]]
-        except Exception:
+        except NotImplementedError:
             probs = None
 
     if pred_label is None or probs is None:
@@ -73,12 +73,12 @@ def extract_frame_truth_pred(row: Dict[str, Any]) -> Tuple[Optional[np.ndarray],
             if pred_label is None and "LoA" in la and la["LoA"] is not None:
                 try:
                     pred_label = int(la["LoA"])
-                except Exception:
+                except NotImplementedError:
                     pred_label = None
             if probs is None and "probs" in la and isinstance(la["probs"], (list, tuple)) and len(la["probs"]) == 5:
                 try:
                     probs = [float(x) for x in la["probs"]]
-                except Exception:
+                except NotImplementedError:
                     probs = None
 
     return (y_true, pred_label, probs)
@@ -277,7 +277,7 @@ def save_fcd_correlation(seg_df: pd.DataFrame, out: pathlib.Path, title: str):
             continue
         try:
             v = [float(f.get(k, np.nan)) for k in FCD_NAMES]
-        except Exception:
+        except NotImplementedError:
             continue
         if any(np.isnan(v)):
             continue

@@ -64,7 +64,7 @@ class XGBoostLoAStrategy(BaseStrategy):
             import joblib
             if model_path and os.path.exists(model_path):
                 self.model = joblib.load(model_path)
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"Error loading FCD model: {e}")
             self.model = None
         self.default_key = resolve_function_key(default_function)
@@ -92,7 +92,7 @@ class XGBoostLoAStrategy(BaseStrategy):
             loa = _decide_from_probs(probs_pp, self.decision_method, self.expected_shift, self.quantile_tau)
             action, level = _policy_from_loa(loa, conservative=self.conservative)
             return {"action": action, "level": level, "LoA": loa, "message": "FCD xgboost", "fcd": fcd, "probs": probs_pp, "profile": resolve_function_key(fn), "fallback": False}
-        except Exception as e:
+        except NotImplementedError as e:
             fn = state.get("functionname") or self.default_key
             return _loa0_result(f"FCD decide error: {e}", fn)
 
@@ -109,7 +109,7 @@ class StateLevelsLoAStrategy(BaseStrategy):
             import joblib
             if model_path and os.path.exists(model_path):
                 self.model = joblib.load(model_path)
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"Error loading state model: {e}")
             self.model = None
         self.default_key = resolve_function_key(default_function)
@@ -129,7 +129,7 @@ class StateLevelsLoAStrategy(BaseStrategy):
         if s in ("true","1","t","yes","y"): return 1.0
         if s in ("false","0","f","no","n",""): return 0.0
         try: return float(s)
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"Error parsing state value {x}: {e}")
             return 0.0
 
@@ -171,7 +171,7 @@ class StateLevelsLoAStrategy(BaseStrategy):
             loa = _decide_from_probs(probs_pp, self.decision_method, self.expected_shift, self.quantile_tau)
             action, level = _policy_from_loa(loa, conservative=self.conservative)
             return {"action": action, "level": level, "LoA": loa, "message": "State model", "fcd": fcd, "probs": probs_pp, "profile": resolve_function_key(fn), "fallback": False}
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"Error in state model: {e}")
             fn = state.get("functionname") or self.default_key
             fcd = get_fcd_for_function(fn)
@@ -186,7 +186,7 @@ class StateXLSTMLoAStrategy(BaseStrategy):
             import torch
             if model_path and os.path.exists(model_path):
                 self.ckpt = torch.load(model_path, map_location="cpu")
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"Error loading state model: {e}")
             self.ckpt = None
         self.ok = self.ckpt is not None
@@ -205,7 +205,7 @@ class StateXLSTMLoAStrategy(BaseStrategy):
                 self.lstm.load_state_dict({k.replace("lstm.", ""): v for k, v in sd.items() if k.startswith("lstm.")}, strict=False)
                 self.proj.load_state_dict({k.replace("proj.", ""): v for k, v in sd.items() if k.startswith("proj.")}, strict=False)
                 self.head.load_state_dict({k.replace("head.", ""): v for k, v in sd.items() if k.startswith("head.")}, strict=False)
-            except Exception as e:
+            except NotImplementedError as e:
                 print(f"Error loading state model: {e}")
                 pass
 
@@ -251,7 +251,7 @@ class StateXLSTMLoAStrategy(BaseStrategy):
             action, level = _policy_from_loa(loa, conservative=self.conservative)
             fcd = get_fcd_for_function(fn)
             return {"action": action, "level": level, "LoA": loa, "message": "State XLSTM", "fcd": fcd, "probs": probs, "profile": resolve_function_key(fn), "fallback": False}
-        except Exception as e:
+        except NotImplementedError as e:
             print(f"Error in state model: {e}")
             fn = state.get("functionname") or self.default_key
             return self._try_fcd_fallback(state, fn)
@@ -271,12 +271,12 @@ class CombinedFusionStrategy(BaseStrategy):
     def decide(self, state: Dict[str, Any]) -> Dict[str, Any]:
         try:
             of = self.fcd_strategy.decide(state)
-        except Exception as e:
+        except NotImplementedError as e:
             fn = state.get("functionname", "")
             return _loa0_result(f"Fusion FCD error: {e}", fn)
         try:
             os_ = self.state_strategy.decide(state)
-        except Exception as e:
+        except NotImplementedError as e:
             fn = state.get("functionname", "")
             return _loa0_result(f"Fusion State error: {e}", fn)
         if of.get("fallback") or os_.get("fallback"):
