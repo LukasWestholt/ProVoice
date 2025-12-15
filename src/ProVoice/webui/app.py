@@ -27,9 +27,6 @@ sio = socketio.AsyncServer(
 sio_app = socketio.ASGIApp(sio, socketio_path="/socket.io")
 app.mount("/socket.io", sio_app)
 
-
-connected_clients: set[str] = set()
-
 external_scripts = [
     "https://cdn.socket.io/4.7.2/socket.io.min.js",
     "https://cdn.plot.ly/plotly-3.3.1.min.js",
@@ -117,22 +114,12 @@ dash_app.layout = dbc.Container([
 
 app.mount("/", WSGIMiddleware(dash_app.server))
 
-@sio.event
-async def connect(sid, environ):
-    connected_clients.add(sid)
-
-
-@sio.event
-async def disconnect(sid):
-    connected_clients.discard(sid)
-
-
 # =====================================================
 # Async data emitter (20 ms)
 # =====================================================
 async def emit_data_periodically():
     while True:
-        if data_collector is None or not connected_clients:
+        if data_collector is None:
             await asyncio.sleep(0.02)
             continue
 
@@ -148,7 +135,5 @@ async def emit_data_periodically():
         payload = latest_data.copy()
         payload["frame"] = frame_b64
 
-        for sid in connected_clients:
-            await sio.emit("new_data", payload, to=sid)
-            print(sid, "emitted", "latest_data")
+        await sio.emit("new_data", payload)
         await asyncio.sleep(0.02)

@@ -1,3 +1,4 @@
+import random
 import threading
 import queue
 from pathlib import Path
@@ -66,18 +67,19 @@ class OnlineRPPG(RemoteVitalSigns):
         processed_frame = processed_frame[np.newaxis, :, :, :]
         processed_frame = processed_frame.transpose(0, 3, 1, 2)
 
-        print("new frame to OnlineRPPG add")
-
         try:
             self.frame_queue.put((self.ingest_count_frame, face_frame, processed_frame, True),
                                  timeout=0.01)
         except queue.Full:
-            print("Frame queue full!")  # Debug print
+            print("Frame queue full!")
             return None
 
         self.ingest_count_frame += 1
 
-        data = self.result_queue.get()
+        try:
+            data = self.result_queue.get(block=False)
+        except queue.Empty:
+            return None
         if data is None:
             return None
 

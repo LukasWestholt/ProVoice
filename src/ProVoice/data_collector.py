@@ -214,7 +214,7 @@ class DataCollector:
             return
         ok, frame = self.cap.read()
         if not ok:
-            # print("not okay")
+            print("not okay")
             self.latest_frame = None
             return
 
@@ -232,22 +232,22 @@ class DataCollector:
             faces = []
 
         # rPPG
-        # if self.rppg_estimator is not None:  # type: ignore
-        #     if len(faces) > 0:
-        #         x, y, w, h = faces[0]
-        #         face_roi = frame[y:y + h, x:x + w]
-        #         #face_roi = cv2.resize(face_roi, (256, 256))  # type: ignore
-        #         bpm = self.rppg_estimator.add_frame(face_roi)
-        #         if bpm is not None:
-        #             data['bpm'] = round(float(bpm), 1)
-        #             data['heart_rate'] = data['bpm']
-        #             self.bpm_history.append(data['bpm'])
-        #             if len(self.bpm_history) > 80:
-        #                 self.bpm_history.pop(0)
+        if self.rppg_estimator is not None:  # type: ignore
+            if len(faces) > 0:
+                x, y, w, h = faces[0]
+                face_roi = frame[y:y + h, x:x + w]
+                bpm = self.rppg_estimator.add_frame(face_roi)
+                if bpm is not None:
+                    data['bpm'] = round(float(bpm), 1)
+                    data['heart_rate'] = data['bpm']
+                    self.bpm_history.append(data['bpm'])
+                    if len(self.bpm_history) > 80:
+                        self.bpm_history.pop(0)
+                    data['bpm_history'] = self.bpm_history
 
-        # emo = self.detect_emotion(faces, gray)
-        # if emo:
-        #     data.update(emo)  # emotion, emotion_prob
+        emo = self.detect_emotion(faces, gray)
+        if emo:
+            data.update(emo)  # emotion, emotion_prob
 
         if HAS_MYFRAME and myframe is not None:
             try:
@@ -298,7 +298,7 @@ class DataCollector:
         data['drowsiness_alert'] = bool(self.drowsiness_alert)
         data['eye_ar'] = float(eye)
         data['mar'] = float(mouth)
-        data['lab'] = ", ".join(str(x) for x in (lab or []))
+        data['lab'] = [str(x) for x in (lab or [])]
 
     def collect_data(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {}
